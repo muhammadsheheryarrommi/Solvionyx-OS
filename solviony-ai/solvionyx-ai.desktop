@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Solvy
+Comment=Your AI assistant for Solvionyx OS
+Exec=/usr/bin/python3 /opt/solvionyx-ai/ai_launcher.py
+Icon=assistant
+Terminal=false
+Categories=Utility;System;
+Keywords=AI;Assistant;Chat;
+StartupNotify=true

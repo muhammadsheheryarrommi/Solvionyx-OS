@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Solvy Tray
+Comment=Solvy system tray icon
+Exec=/usr/bin/python3 /opt/solvionyx-ai/solvy-tray.py
+Icon=assistant
+Terminal=false
+Categories=Utility;
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=5
+StartupNotify=false
+NoDisplay=true

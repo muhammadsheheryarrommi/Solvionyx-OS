@@ -5,8 +5,8 @@ welcomeStyle: side
 showReleaseNotes: false
 
 strings:
-  productName: "Solvionyx OS — Aurora"
-  version: "v6 Ultra"
+  productName: "Solvionyx OS"
+  version: "Aurora"
   shortVersion: "Aurora"
   productUrl: "https://solviony.com"
 

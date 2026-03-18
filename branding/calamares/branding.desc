@@ -5,12 +5,12 @@ welcomeStyle: side
 showReleaseNotes: false
 
 strings:
-  productName: "Solvionyx OS — Aurora"
+  productName: "Solvionyx OS"
   shortProductName: "Solvionyx OS"
-  version: "Aurora v6 Ultra"
+  version: "Aurora"
   shortVersion: "Aurora"
-  versionedName: "Solvionyx OS — Aurora v6 Ultra"
-  shortVersionedName: "Solvionyx OS Aurora"
+  versionedName: "Solvionyx OS Aurora"
+  shortVersionedName: "Solvionyx OS"
   bootloaderEntryName: "Solvionyx OS"
   productUrl: "https://solviony.com"
   supportUrl: "https://solviony.com/support"

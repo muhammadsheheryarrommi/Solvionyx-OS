@@ -337,6 +337,10 @@ echo "===== INSTALLING PACKAGES (this takes 15-30 minutes) ====="
 # Try to fix any broken packages first
 apt-get install -f -y || true
 
+# Remove diversion to avoid conflict with live-tools
+dpkg-divert --remove /usr/sbin/update-initramfs 2>/dev/null || true
+rm -f /usr/sbin/update-initramfs.disabled 2>/dev/null || true
+
 # Main package installation with retries
 RETRIES=3
 ATTEMPT=0
@@ -354,6 +358,9 @@ while [ \$ATTEMPT -lt \$RETRIES ]; do
     grub-efi-amd64 grub-efi-amd64-bin \
     shim-signed \
     plymouth plymouth-themes \
+    neofetch \
+    fonts-inter fonts-noto fonts-noto-color-emoji \
+    papirus-icon-theme \
     calamares \
     network-manager \
     xdg-utils \
@@ -563,6 +570,173 @@ EOF
 fi
 
 ###############################################################################
+# GRUB THEME (Solvionyx Aurora)
+###############################################################################
+log "Installing Solvionyx GRUB theme"
+if [ -d "$BRANDING_SRC/grub/Solvionyx-Aurora" ]; then
+  sudo install -d "$CHROOT_DIR/usr/share/grub/themes/Solvionyx-Aurora"
+  sudo cp -a "$BRANDING_SRC/grub/Solvionyx-Aurora/." \
+    "$CHROOT_DIR/usr/share/grub/themes/Solvionyx-Aurora/" 2>/dev/null || true
+  log "✓ GRUB theme directory copied"
+fi
+if [ -f "$BRANDING_SRC/grub/background.png" ]; then
+  sudo install -m 0644 "$BRANDING_SRC/grub/background.png" \
+    "$CHROOT_DIR/usr/share/grub/themes/Solvionyx-Aurora/background.png" 2>/dev/null || true
+fi
+# Write /etc/default/grub with Solvionyx theme
+sudo tee "$CHROOT_DIR/etc/default/grub" >/dev/null <<'GRUBEOF'
+GRUB_DEFAULT=0
+GRUB_TIMEOUT=5
+GRUB_DISTRIBUTOR="Solvionyx OS"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
+GRUB_CMDLINE_LINUX=""
+GRUB_TERMINAL_OUTPUT="gfxterm"
+GRUB_GFXMODE="1920x1080,1280x720,auto"
+GRUB_THEME="/usr/share/grub/themes/Solvionyx-Aurora/theme.txt"
+GRUB_BACKGROUND="/usr/share/grub/themes/Solvionyx-Aurora/background.png"
+GRUB_DISABLE_RECOVERY="false"
+GRUBEOF
+log "✓ GRUB theme configured"
+
+###############################################################################
+# ICON THEME — Papirus + defaults
+###############################################################################
+log "Setting Papirus icon theme as default"
+if [ "$EDITION" = "gnome" ]; then
+  # Set via gschema override
+  sudo tee "$CHROOT_DIR/usr/share/glib-2.0/schemas/02-solvionyx-icons.gschema.override" >/dev/null <<'ICONEOF'
+[org.gnome.desktop.interface]
+icon-theme='Papirus-Dark'
+gtk-theme='Adwaita-dark'
+cursor-theme='Adwaita'
+ICONEOF
+  chroot_sh <<'EOF'
+glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
+EOF
+  log "✓ Papirus-Dark icon theme set as default"
+fi
+
+###############################################################################
+# FONTS — Inter + Noto as system default
+###############################################################################
+log "Setting Inter as default system font"
+if [ "$EDITION" = "gnome" ]; then
+  sudo tee "$CHROOT_DIR/usr/share/glib-2.0/schemas/03-solvionyx-fonts.gschema.override" >/dev/null <<'FONTEOF'
+[org.gnome.desktop.interface]
+font-name='Inter 11'
+document-font-name='Inter 11'
+monospace-font-name='Noto Mono 11'
+
+[org.gnome.desktop.wm.preferences]
+titlebar-font='Inter Bold 11'
+FONTEOF
+  chroot_sh <<'EOF'
+glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
+EOF
+  log "✓ Inter font set as default"
+fi
+
+# System-wide fontconfig defaults
+sudo install -d "$CHROOT_DIR/etc/fonts/conf.d"
+sudo tee "$CHROOT_DIR/etc/fonts/local.conf" >/dev/null <<'FCEOF'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <alias>
+    <family>sans-serif</family>
+    <prefer><family>Inter</family><family>Noto Sans</family></prefer>
+  </alias>
+  <alias>
+    <family>serif</family>
+    <prefer><family>Noto Serif</family></prefer>
+  </alias>
+  <alias>
+    <family>monospace</family>
+    <prefer><family>Noto Mono</family></prefer>
+  </alias>
+</fontconfig>
+FCEOF
+log "✓ Fontconfig defaults written"
+
+###############################################################################
+# NEOFETCH — Solvionyx branding
+###############################################################################
+log "Configuring neofetch branding"
+sudo install -d "$CHROOT_DIR/etc/neofetch"
+sudo tee "$CHROOT_DIR/etc/neofetch/config.conf" >/dev/null <<'NEOF'
+print_info() {
+    info title
+    info underline
+    info "OS" distro
+    info "Kernel" kernel
+    info "Uptime" uptime
+    info "Packages" packages
+    info "Shell" shell
+    info "Resolution" resolution
+    info "DE" de
+    info "WM" wm
+    info "Theme" theme
+    info "Icons" icons
+    info "Terminal" term
+    info "CPU" cpu
+    info "GPU" gpu
+    info "Memory" memory
+    info cols
+}
+distro_shorthand="off"
+os_arch="on"
+kernel_shorthand="on"
+uptime_shorthand="on"
+memory_percent="on"
+package_managers="on"
+image_backend="ascii"
+ascii_distro="auto"
+colors=(4 6 1 8 8 6)
+bold="on"
+underline_enabled="on"
+separator=":"
+NEOF
+
+# Also set a system-wide neofetch alias so it shows correct branding
+sudo tee "$CHROOT_DIR/etc/profile.d/solvionyx-neofetch.sh" >/dev/null <<'SHEOF'
+alias neofetch='neofetch --config /etc/neofetch/config.conf'
+SHEOF
+sudo chmod 644 "$CHROOT_DIR/etc/profile.d/solvionyx-neofetch.sh"
+log "✓ Neofetch configured"
+
+###############################################################################
+# APP LAUNCHER — rename/rebrand key entries
+###############################################################################
+log "Rebranding app launcher entries"
+chroot_sh <<'EOF'
+set -e
+# Ensure Solviony Store desktop file is in place
+install -d /usr/share/applications
+
+# Update Files app name to match branding expectation
+for f in /usr/share/applications/org.gnome.Nautilus.desktop \
+          /usr/share/applications/nautilus.desktop; do
+  [ -f "$f" ] || continue
+  if grep -q '^GenericName=' "$f"; then
+    sed -i 's/^GenericName=.*/GenericName=Files/' "$f" || true
+  fi
+done
+
+# Set distributor logo for GNOME About
+if [ -f /usr/share/pixmaps/solvionyx.png ]; then
+  cp /usr/share/pixmaps/solvionyx.png /usr/share/pixmaps/distributor-logo.png || true
+  cp /usr/share/pixmaps/solvionyx.png /usr/share/icons/hicolor/256x256/apps/distributor-logo.png 2>/dev/null || true
+fi
+
+# Update /etc/issue and /etc/issue.net
+echo "Solvionyx OS Aurora — \n \l" > /etc/issue
+echo "Solvionyx OS Aurora" > /etc/issue.net
+
+gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+EOF
+log "✓ App launcher entries updated"
+
+###############################################################################
 # VISUAL SYNC — Plymouth → GDM → Desktop (Solvionyx Aurora)
 ###############################################################################
 if [ "$EDITION" = "gnome" ]; then
@@ -718,6 +892,166 @@ sudo chmod +x "$CHROOT_DIR/usr/share/solvionyx/control-center/solvionyx-control-
 sudo install -d "$CHROOT_DIR/usr/share/applications"
 sudo install -m 0644 "$REPO_ROOT/control-center/solvionyx-control-center.desktop" \
   "$CHROOT_DIR/usr/share/applications/solvionyx-control-center.desktop" 2>/dev/null || true
+
+# ===== PHASE 3 START — AI ASSISTANT & BACKGROUND SERVICE =====
+log "Installing Solvionyx AI Assistant (Solvy)"
+
+# Install Python dependencies (including notifications and app indicator)
+sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7 gir1.2-appindicator3-0.1 libnotify-bin 2>&1 || true"
+
+# Create AI service directory
+sudo install -d "$CHROOT_DIR/opt/solvionyx-ai"
+sudo install -d "$CHROOT_DIR/etc/solvionyx"
+
+# Helper function to copy and fix line endings (CRLF → LF)
+copy_unix_file() {
+  local src="$1"
+  local dst="$2"
+  local mode="$3"
+  # Convert Windows line endings to Unix (CRITICAL for shebang lines)
+  sed 's/\r$//' "$src" | sudo tee "$dst" >/dev/null
+  sudo chmod "$mode" "$dst"
+}
+
+# Core AI service files
+if [ -f "$REPO_ROOT/solviony-ai/ai_service.py" ]; then
+  copy_unix_file "$REPO_ROOT/solviony-ai/ai_service.py" "$CHROOT_DIR/opt/solvionyx-ai/ai_service.py" 755
+  log "✓ AI service copied (line endings fixed)"
+else
+  log "✗ WARNING: ai_service.py not found at $REPO_ROOT/solviony-ai/"
+fi
+
+if [ -f "$REPO_ROOT/solviony-ai/ai_launcher.py" ]; then
+  copy_unix_file "$REPO_ROOT/solviony-ai/ai_launcher.py" "$CHROOT_DIR/opt/solvionyx-ai/ai_launcher.py" 755
+  log "✓ AI launcher copied (line endings fixed)"
+else
+  log "✗ WARNING: ai_launcher.py not found"
+fi
+
+# Phase 2 enhancements - CLI tool
+if [ -f "$REPO_ROOT/solviony-ai/solvy-cli.py" ]; then
+  copy_unix_file "$REPO_ROOT/solviony-ai/solvy-cli.py" "$CHROOT_DIR/usr/local/bin/solvy" 755
+  log "✓ CLI tool installed (solvy command, line endings fixed)"
+else
+  log "✗ WARNING: solvy-cli.py not found"
+fi
+
+# Phase 2 - Quick dialog (global hotkey)
+if [ -f "$REPO_ROOT/solviony-ai/solvy-quick.py" ]; then
+  copy_unix_file "$REPO_ROOT/solviony-ai/solvy-quick.py" "$CHROOT_DIR/opt/solvionyx-ai/solvy-quick.py" 755
+  log "✓ Quick dialog copied (line endings fixed)"
+else
+  log "✗ WARNING: solvy-quick.py not found"
+fi
+
+# Phase 2 - System tray icon
+if [ -f "$REPO_ROOT/solviony-ai/solvy-tray.py" ]; then
+  copy_unix_file "$REPO_ROOT/solviony-ai/solvy-tray.py" "$CHROOT_DIR/opt/solvionyx-ai/solvy-tray.py" 755
+  log "✓ System tray copied (line endings fixed)"
+else
+  log "✗ WARNING: solvy-tray.py not found"
+fi
+
+# Phase 2 - Hotkey setup script
+if [ -f "$REPO_ROOT/solviony-ai/setup-hotkey.sh" ]; then
+  copy_unix_file "$REPO_ROOT/solviony-ai/setup-hotkey.sh" "$CHROOT_DIR/opt/solvionyx-ai/setup-hotkey.sh" 755
+  log "✓ Hotkey setup script copied (line endings fixed)"
+else
+  log "✗ WARNING: setup-hotkey.sh not found"
+fi
+
+# Configuration file
+if [ -f "$REPO_ROOT/solviony-ai/ai.env" ]; then
+  copy_unix_file "$REPO_ROOT/solviony-ai/ai.env" "$CHROOT_DIR/etc/solvionyx/ai.env" 600
+  log "✓ AI config copied (line endings fixed)"
+else
+  log "✗ WARNING: ai.env not found"
+fi
+
+# Install systemd service
+if [ -f "$REPO_ROOT/solviony-ai/solvionyx-ai.service" ]; then
+  copy_unix_file "$REPO_ROOT/solviony-ai/solvionyx-ai.service" "$CHROOT_DIR/etc/systemd/system/solvionyx-ai.service" 644
+  log "✓ Systemd service installed (line endings fixed)"
+else
+  log "✗ WARNING: solvionyx-ai.service not found"
+fi
+
+# Install desktop launchers
+sudo install -d "$CHROOT_DIR/usr/share/applications"
+if [ -f "$REPO_ROOT/solviony-ai/solvionyx-ai.desktop" ]; then
+  copy_unix_file "$REPO_ROOT/solviony-ai/solvionyx-ai.desktop" "$CHROOT_DIR/usr/share/applications/solvionyx-ai.desktop" 644
+  log "✓ Desktop launcher installed (line endings fixed)"
+else
+  log "✗ WARNING: solvionyx-ai.desktop not found"
+fi
+
+# Phase 2 - Tray autostart
+sudo install -d "$CHROOT_DIR/etc/xdg/autostart"
+if [ -f "$REPO_ROOT/solviony-ai/solvy-tray.desktop" ]; then
+  copy_unix_file "$REPO_ROOT/solviony-ai/solvy-tray.desktop" "$CHROOT_DIR/etc/xdg/autostart/solvy-tray.desktop" 644
+  log "✓ Tray autostart installed (line endings fixed)"
+else
+  log "✗ WARNING: solvy-tray.desktop not found"
+fi
+
+# Enable service
+log "Enabling AI service..."
+sudo chroot "$CHROOT_DIR" /bin/bash -c "systemctl enable solvionyx-ai.service 2>&1 || true"
+
+log "Solvionyx AI Assistant (Solvy) installation complete"
+log "Phase 2 features: CLI tool, quick dialog, system tray, notifications"
+# ===== PHASE 3 END =====
+
+###############################################################################
+# WELCOME APP (first-boot welcome screen)
+###############################################################################
+log "Installing Solvionyx Welcome App"
+
+sudo install -d "$CHROOT_DIR/usr/share/solvionyx-welcome"
+sudo install -d "$CHROOT_DIR/usr/share/solvionyx-welcome/ui"
+sudo install -d "$CHROOT_DIR/etc/xdg/autostart"
+
+# Main welcome script
+if [ -f "$WELCOME_SRC/solvionyx-welcome.py" ]; then
+  copy_unix_file "$WELCOME_SRC/solvionyx-welcome.py" \
+    "$CHROOT_DIR/usr/share/solvionyx-welcome/solvionyx-welcome.py" 755
+  log "✓ Welcome app installed"
+else
+  log "✗ WARNING: solvionyx-welcome.py not found at $WELCOME_SRC"
+fi
+
+# First-boot helper script
+if [ -f "$WELCOME_SRC/solvionyx-firstboot.sh" ]; then
+  copy_unix_file "$WELCOME_SRC/solvionyx-firstboot.sh" \
+    "$CHROOT_DIR/usr/share/solvionyx-welcome/solvionyx-firstboot.sh" 755
+fi
+
+# UI assets
+if [ -d "$WELCOME_SRC/ui" ]; then
+  sudo cp -r "$WELCOME_SRC/ui/." "$CHROOT_DIR/usr/share/solvionyx-welcome/ui/" 2>/dev/null || true
+  log "✓ Welcome UI assets installed"
+fi
+
+# Desktop launcher — install into applications (for manual launch)
+if [ -f "$WELCOME_SRC/solvionyx-welcome.desktop" ]; then
+  copy_unix_file "$WELCOME_SRC/solvionyx-welcome.desktop" \
+    "$CHROOT_DIR/usr/share/applications/solvionyx-welcome.desktop" 644
+fi
+
+# Autostart entry — runs on first login after install
+sudo tee "$CHROOT_DIR/etc/xdg/autostart/solvionyx-welcome.desktop" >/dev/null <<'WEOF'
+[Desktop Entry]
+Type=Application
+Name=Solvionyx Welcome
+Exec=/usr/bin/python3 /usr/share/solvionyx-welcome/solvionyx-welcome.py
+Icon=solvionyx
+Comment=Welcome to Solvionyx OS
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=3
+OnlyShowIn=GNOME;
+WEOF
+
+log "Welcome app installation complete"
 
 ###############################################################################
 # PLYMOUTH — SOLVIONYX (OEM-grade, persistent, boot-safe)
@@ -1040,6 +1374,7 @@ fi
 ###############################################################################
 # OEM OOBE (First Boot Setup) — Create user AFTER install, on first boot
 ###############################################################################
+if false; then
 log "Installing Solvionyx OEM OOBE (first boot user creation)"
 
 sudo install -d "$CHROOT_DIR/usr/libexec/solvionyx-oobe"
@@ -1427,12 +1762,12 @@ RemainAfterExit=yes
 [Install]
 WantedBy=graphical.target
 EOF
+fi
 
 ###############################################################################
 # Standard Calamares module configurations
 ###############################################################################
-# Note: Post-install cleanup (liveuser removal, OEM setup) is now handled
-# by the OEM OOBE systemd service on first boot instead of shellprocess module
+# Note: User creation is handled by the Calamares users module during installation.
 
 # Standard Calamares modules that need config files
 sudo tee "$CHROOT_DIR/etc/calamares/modules/mount.conf" >/dev/null <<'EOF'
@@ -1632,14 +1967,19 @@ chmod 644 /etc/xdg/autostart/solvionyx-installer.desktop
 
 # PolicyKit rule to allow liveuser to run Calamares without password
 mkdir -p /etc/polkit-1/rules.d
-cat > /etc/polkit-1/rules.d/50-calamares-nopasswd.rules <<'EOL'
+cat > /etc/polkit-1/rules.d/49-liveuser-nopasswd.rules <<'EOL'
+// Allow liveuser to do everything without password (live session)
 polkit.addRule(function(action, subject) {
-    if (action.id == "org.freedesktop.policykit.exec" &&
-        subject.user == "liveuser") {
+    if (subject.user == "liveuser") {
         return polkit.Result.YES;
     }
 });
 EOL
+
+# Also ensure liveuser has passwordless sudo via sudoers
+mkdir -p /etc/sudoers.d
+echo "liveuser ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/liveuser
+chmod 440 /etc/sudoers.d/liveuser
 
 # STEP 3 — GDM handles desktop initialization in installer mode
 
@@ -1978,37 +2318,37 @@ function solvionyx_banner {
 
 menuentry "Try Solvionyx OS Aurora (Live)" {
   solvionyx_banner
-  linux /live/vmlinuz boot=live components quiet splash
+  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin quiet splash
   initrd /live/initrd.img
 }
 
 menuentry "Install Solvionyx OS Aurora (Installer Only)" {
   solvionyx_banner
-  linux /live/vmlinuz boot=live components quiet splash systemd.unit=solvionyx-installer.target
+  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin quiet splash systemd.unit=solvionyx-installer.target
   initrd /live/initrd.img
 }
 
 menuentry "Recovery Mode (Safe Graphics)" {
   solvionyx_banner
-  linux /live/vmlinuz boot=live components nomodeset
+  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin nomodeset
   initrd /live/initrd.img
 }
 
 menuentry "Recovery Mode (NVIDIA Safe)" {
   solvionyx_banner
-  linux /live/vmlinuz boot=live components nomodeset nouveau.modeset=0 modprobe.blacklist=nouveau,nvidiafb
+  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin nomodeset nouveau.modeset=0 modprobe.blacklist=nouveau,nvidiafb
   initrd /live/initrd.img
 }
 
 menuentry "Recovery Mode (AMD Safe)" {
   solvionyx_banner
-  linux /live/vmlinuz boot=live components nomodeset amdgpu.modeset=0 radeon.modeset=0
+  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin nomodeset amdgpu.modeset=0 radeon.modeset=0
   initrd /live/initrd.img
 }
 
 menuentry "Install (TTY Fallback)" {
   solvionyx_banner
-  linux /live/vmlinuz boot=live components systemd.unit=multi-user.target nomodeset
+  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin systemd.unit=multi-user.target nomodeset
   initrd /live/initrd.img
 }
 EOF

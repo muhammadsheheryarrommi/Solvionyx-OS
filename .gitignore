@@ -3,3 +3,9 @@ build/builder_v6_ultra_backup.sh
 solvionyx_build/
 *.bak
 *.p
+
+solviony-ai/ai.env
+build-output-build*.log
+build/build-output-*.log
+wget-log*
+PHASE3-VERIFICATION.md

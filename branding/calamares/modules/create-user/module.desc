@@ -1,0 +1,5 @@
+---
+type:       "job"
+name:       "create-user"
+interface:  "python"
+script:     "main.py"
