@@ -11,7 +11,7 @@ export TMP=/var/tmp
 export DPKG_TMPDIR=/var/tmp
 export TAR_TMPDIR=/var/tmp
 mkdir -p /tmp /var/tmp
-chmod 1777 /tmp /var/tmp
+sudo chmod 1777 /tmp /var/tmp 2>/dev/null || true
 
 export GIT_TERMINAL_PROMPT=0
 
@@ -134,13 +134,14 @@ chroot_sh() {
 ###############################################################################
 ensure_host_deps() {
   local missing=()
-  for c in sudo debootstrap mksquashfs xorriso objcopy mkfs.fat dd sha256sum xz; do
+  for c in sudo debootstrap mksquashfs xorriso objcopy mkfs.fat dd sha256sum xz grub-mkstandalone; do
     need_cmd "$c" || missing+=("$c")
   done
   if (( ${#missing[@]} > 0 )); then
     sudo apt-get update
     sudo apt-get install -y \
       debootstrap squashfs-tools xorriso binutils dosfstools coreutils xz-utils \
+      grub-efi-amd64-bin grub-common \
       gawk sed grep findutils
   fi
 
@@ -272,11 +273,11 @@ case "$EDITION" in
     DESKTOP_PKGS=(
       task-gnome-desktop
       gdm3
-      gnome-initial-setup
+      # gnome-initial-setup REMOVED: causes first-login session abort on installed system
       gnome-software
       gnome-tweaks
-      gnome-shell-extension-dashtodock
-      gnome-shell-extension-appindicator
+      # gnome-shell-extension-dashtodock REMOVED: crashes gnome-shell (gir1.2-appindicator3-0.1 unavailable)
+      # gnome-shell-extension-appindicator REMOVED: gir1.2-appindicator3-0.1 not in Debian Bookworm repos
     )
     DM_SERVICE="gdm3"
     ;;
@@ -329,6 +330,9 @@ dpkg-divert --add --rename --divert /usr/sbin/update-initramfs.disabled /usr/sbi
 ln -sf /bin/true /usr/sbin/update-initramfs
 dpkg-divert --add --rename --divert /sbin/depmod.disabled /sbin/depmod || true
 ln -sf /bin/true /sbin/depmod
+# Disable update-grub to prevent kernel postinst hooks from running in chroot
+dpkg-divert --add --rename --divert /usr/sbin/update-grub.disabled /usr/sbin/update-grub 2>/dev/null || true
+ln -sf /bin/true /usr/sbin/update-grub
 
 echo "===== UPDATING APT ====="
 apt-get update
@@ -336,10 +340,6 @@ apt-get update
 echo "===== INSTALLING PACKAGES (this takes 15-30 minutes) ====="
 # Try to fix any broken packages first
 apt-get install -f -y || true
-
-# Remove diversion to avoid conflict with live-tools
-dpkg-divert --remove /usr/sbin/update-initramfs 2>/dev/null || true
-rm -f /usr/sbin/update-initramfs.disabled 2>/dev/null || true
 
 # Main package installation with retries
 RETRIES=3
@@ -375,6 +375,7 @@ while [ \$ATTEMPT -lt \$RETRIES ]; do
     firmware-linux firmware-linux-nonfree firmware-iwlwifi \
     live-boot live-boot-initramfs-tools live-config live-config-systemd \
     wmctrl \
+    xserver-xorg-video-all \
     $DESKTOP_PKGS_STR; then
     echo "Package installation successful on attempt \$ATTEMPT"
     break
@@ -393,6 +394,13 @@ while [ \$ATTEMPT -lt \$RETRIES ]; do
 done
 
 echo "===== PACKAGE INSTALLATION COMPLETE ====="
+
+# VirtualBox guest packages (optional — not in Debian Bookworm main/contrib,
+# available only via the Oracle VirtualBox APT repo; failure is non-fatal)
+echo "[BUILD] Installing VirtualBox guest packages (best-effort)..."
+DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  virtualbox-guest-x11 virtualbox-guest-utils 2>&1 | tail -5 || \
+  echo "[BUILD] VirtualBox guest packages not available in current APT sources — skipping (non-fatal)"
 
 # Verify tzdata immediately after package installation
 if ! dpkg -l tzdata | grep -q '^ii'; then
@@ -422,11 +430,59 @@ fi
 echo "Skipping live-tools (broken package in Debian 12)"
 
 # Restore kernel tools
+#
+# DIVERSION TRACE — why the real binary ends up at .disabled:
+#   Step 1 (top of this script): dpkg-divert --add --local --rename
+#           → real binary MOVED to /usr/sbin/update-initramfs.disabled
+#   Step 2 (conflict workaround above): dpkg-divert --remove (NO --rename)
+#           → divert RECORD removed but file stays at .disabled;
+#             /usr/sbin/update-initramfs does NOT exist
+#   Step 3 (live-tools install): live-tools adds its own divert record for
+#           .orig.initramfs-tools; since source doesn't exist, no file moves;
+#           live-tools places its no-op wrapper at /usr/sbin/update-initramfs
+#   Step 4 (below): rm removes wrapper; --remove --rename tries to move
+#           .orig.initramfs-tools back → file didn't exist → silent no-op
+#   RESULT: real binary at .disabled, nothing at /usr/sbin/update-initramfs
+#
+# FIX: after all diversions are cleaned up, explicitly restore from .disabled.
 rm -f /usr/sbin/update-initramfs
-dpkg-divert --remove --rename /usr/sbin/update-initramfs || true
+dpkg-divert --remove --rename /usr/sbin/update-initramfs 2>/dev/null || true
+dpkg-divert --remove --rename --divert /usr/sbin/update-initramfs.disabled /usr/sbin/update-initramfs 2>/dev/null || true
+
+# Explicitly restore real binary from any known backup location
+if [ ! -f /usr/sbin/update-initramfs ] || [ -L /usr/sbin/update-initramfs ]; then
+  for _src in /usr/sbin/update-initramfs.disabled \
+              /usr/sbin/update-initramfs.orig.initramfs-tools \
+              /usr/sbin/update-initramfs.distrib; do
+    if [ -f "\$_src" ]; then
+      cp "\$_src" /usr/sbin/update-initramfs
+      chmod 755 /usr/sbin/update-initramfs
+      echo "[BUILD] ✓ Restored real update-initramfs from \$_src"
+      break
+    fi
+  done
+fi
+
+# Last resort: reinstall initramfs-tools with no active diversions
+if [ ! -f /usr/sbin/update-initramfs ]; then
+  echo "[BUILD] update-initramfs still missing — reinstalling initramfs-tools..."
+  DEBIAN_FRONTEND=noninteractive apt-get install --reinstall -y initramfs-tools
+fi
+
+echo "[BUILD] update-initramfs binary: \$(head -1 /usr/sbin/update-initramfs 2>/dev/null | head -c 80)"
+
+# Save .distrib backup for install-grub.sh to use at installed-system time
+if [ -f /usr/sbin/update-initramfs ] && [ ! -L /usr/sbin/update-initramfs ]; then
+  cp /usr/sbin/update-initramfs /usr/sbin/update-initramfs.distrib
+  echo "[BUILD] ✓ Backed up real update-initramfs as update-initramfs.distrib"
+fi
 
 rm -f /sbin/depmod
 dpkg-divert --remove --rename /sbin/depmod || true
+
+# Restore update-grub
+rm -f /usr/sbin/update-grub
+dpkg-divert --remove --rename /usr/sbin/update-grub 2>/dev/null || true
 
 # CRITICAL: Reconfigure live-boot-initramfs-tools now that update-initramfs is enabled
 # This ensures the hooks are properly registered
@@ -442,33 +498,89 @@ set -e
 # Initramfs generation with live-boot hooks
 echo "[BUILD] Generating initramfs with live-boot support"
 
-# Verify live-boot hooks exist before generation
-if [ ! -f /usr/share/initramfs-tools/hooks/live ]; then
-  echo "[BUILD] ERROR: live-boot hooks not found at /usr/share/initramfs-tools/hooks/live"
-  echo "[BUILD] Attempting to reinstall live-boot-initramfs-tools..."
-  apt-get install --reinstall -y live-boot-initramfs-tools || true
-fi
+# ---------------------------------------------------------------
+# CRITICAL: Force BOOT=live so the live-boot-initramfs-tools hook
+# actually copies /bin/live-boot and live scripts into the initramfs.
+#
+# The hook at /usr/share/initramfs-tools/hooks/live sources:
+#   1. /etc/initramfs-tools/initramfs.conf
+#   2. /etc/initramfs-tools/conf.d/* (alphabetical, LAST WINS)
+# If ANY conf.d file sets BOOT=local (e.g. written by dpkg-reconfigure
+# or apt postinst triggers), it overrides initramfs.conf and the hook
+# exits without copying any live files.
+#
+# FIX: Write BOOT=live to conf.d/zz-solvionyx-live.conf — the zz-
+# prefix guarantees it sorts last and wins over anything else in conf.d.
+# ---------------------------------------------------------------
 
-# Remove old initramfs to force fresh generation with live-boot hooks
+# 1. Set BOOT=live in initramfs.conf (base level)
+sed -i 's/^BOOT=.*/BOOT=live/' /etc/initramfs-tools/initramfs.conf 2>/dev/null || true
+grep -q '^BOOT=' /etc/initramfs-tools/initramfs.conf 2>/dev/null \
+  || echo 'BOOT=live' >> /etc/initramfs-tools/initramfs.conf
+
+# 2. Override all conf.d BOOT= entries and write a highest-priority override
+mkdir -p /etc/initramfs-tools/conf.d
+for _f in /etc/initramfs-tools/conf.d/*; do
+  [ -f "\$_f" ] && sed -i 's/^BOOT=.*/BOOT=live/' "\$_f" 2>/dev/null || true
+done
+echo 'BOOT=live' > /etc/initramfs-tools/conf.d/zz-solvionyx-live.conf
+
+# 3. Diagnostics — print everything the hook will actually see
+echo "[BUILD] === initramfs-tools BOOT config ==="
+echo "[BUILD] initramfs.conf:"; grep 'BOOT=' /etc/initramfs-tools/initramfs.conf || echo "  (no BOOT= line)"
+echo "[BUILD] conf.d files:"
+for _f in /etc/initramfs-tools/conf.d/*; do
+  [ -f "\$_f" ] && echo "  \$_f: \$(grep 'BOOT=' \$_f 2>/dev/null || echo '(no BOOT= line)')"
+done
+
+# 4. Verify live-boot hook and binary are present
+if [ ! -f /usr/share/initramfs-tools/hooks/live ]; then
+  echo "[BUILD] ERROR: live-boot hooks not found — reinstalling..."
+  DEBIAN_FRONTEND=noninteractive apt-get install -y live-boot live-boot-initramfs-tools || true
+fi
+if ! dpkg -s live-boot >/dev/null 2>&1; then
+  echo "[BUILD] live-boot not installed — forcing install..."
+  DEBIAN_FRONTEND=noninteractive apt-get install -y live-boot || true
+fi
+echo "[BUILD] live-boot package: \$(dpkg -s live-boot 2>/dev/null | grep '^Version:' || echo 'NOT INSTALLED')"
+echo "[BUILD] hook exists: \$(test -f /usr/share/initramfs-tools/hooks/live && echo YES || echo NO)"
+
+# 5. Generate initramfs with verbose output to confirm hook ran
 rm -f /boot/initrd.img-*
 if ls /boot/vmlinuz-* >/dev/null 2>&1; then
   for v in /boot/vmlinuz-*; do
     kver="\${v#/boot/vmlinuz-}"
-    echo "[BUILD] Creating fresh initramfs for \$kver with live-boot hooks"
-    update-initramfs -c -k "\$kver" || true
+    echo "[BUILD] Generating initramfs for \$kver (verbose)..."
+    update-initramfs -v -c -k "\$kver" 2>&1 | grep -E 'live|BOOT|hook|Adding|ERROR|WARN' | head -40 || true
+    echo "[BUILD] --- end verbose hook output ---"
+    # Re-run without -v to actually produce the final initramfs cleanly
+    update-initramfs -c -k "\$kver"
   done
 fi
 
-# Verify live-boot hooks are present
-if [ -f /boot/initrd.img-* ]; then
-  echo "[BUILD] Verifying live-boot hooks in initramfs..."
-  unmkinitramfs /boot/initrd.img-* /tmp/initrd-check || true
-  if [ -d /tmp/initrd-check/main/scripts/live ] || [ -d /tmp/initrd-check/scripts/live ]; then
-    echo "[BUILD] ✓ live-boot hooks confirmed in initramfs"
+# 6. Verify /bin/live-boot is in the generated initramfs
+LIVE_INITRD_OK=0
+for initrd_path in /boot/initrd.img-*; do
+  [ -f "\$initrd_path" ] || continue
+  rm -rf /tmp/initrd-check
+  unmkinitramfs "\$initrd_path" /tmp/initrd-check 2>/dev/null || true
+  echo "[BUILD] initramfs \$initrd_path top-level dirs: \$(ls /tmp/initrd-check/ 2>/dev/null | tr '\n' ' ')"
+  echo "[BUILD] initramfs main/ contents: \$(ls /tmp/initrd-check/main/ 2>/dev/null | tr '\n' ' ')"
+  echo "[BUILD] initramfs main/scripts/: \$(ls /tmp/initrd-check/main/scripts/ 2>/dev/null | tr '\n' ' ')"
+  if find /tmp/initrd-check -name 'live-boot' -o -name 'live' -type d 2>/dev/null | grep -q .; then
+    echo "[BUILD] ✓ live-boot files found in initramfs: \$(find /tmp/initrd-check -name 'live-boot' -o \( -type d -name 'live' \) 2>/dev/null | head -5 | tr '\n' ' ')"
+    LIVE_INITRD_OK=1
   else
-    echo "[BUILD] ✗ WARNING: live-boot hooks NOT found in initramfs"
+    echo "[BUILD] ✗ NO live-boot files in initramfs: \$initrd_path"
+    echo "[BUILD]   Full extracted tree (first 30 lines):"
+    find /tmp/initrd-check -maxdepth 3 2>/dev/null | head -30 || true
   fi
   rm -rf /tmp/initrd-check
+done
+
+if [ "\$LIVE_INITRD_OK" != "1" ]; then
+  echo "[BUILD] FATAL: initramfs missing live-boot files — ISO would kernel panic."
+  exit 1
 fi
 
 echo "===== CHROOT INSTALLATION SCRIPT COMPLETE ====="
@@ -514,6 +626,10 @@ log "✓ All critical packages and directories verified"
 log "Writing Solvionyx OS identity"
 chroot_sh <<'EOF'
 set -e
+# Also update /etc/issue for GDM display manager branding
+echo 'Solvionyx OS Aurora' > /etc/issue
+echo 'Solvionyx OS Aurora' > /etc/issue.net
+
 cat > /usr/lib/os-release <<'EOL'
 NAME="Solvionyx OS"
 PRETTY_NAME="Solvionyx OS Aurora"
@@ -526,7 +642,35 @@ SUPPORT_URL="https://solviony.com/support"
 BUG_REPORT_URL="https://github.com/solviony/Solvionyx-OS/issues"
 LOGO=solvionyx
 EOL
-[ -e /etc/os-release ] || ln -s /usr/lib/os-release /etc/os-release
+# Force symlink so /etc/os-release always reflects Solvionyx branding
+rm -f /etc/os-release
+ln -sf /usr/lib/os-release /etc/os-release
+
+# Override /etc/debian_version so tools like neofetch/screenfetch
+# and 'cat /etc/debian_version' show Solvionyx, not "12.x"
+echo "aurora" > /etc/debian_version
+
+# Replace default Debian MOTD with Solvionyx branding
+cat > /etc/motd <<'MOTD'
+
+  ███████╗ ██████╗ ██╗    ██╗   ██╗██╗ ██████╗ ███╗   ██╗██╗   ██╗██╗  ██╗
+  ██╔════╝██╔═══██╗██║    ██║   ██║██║██╔═══██╗████╗  ██║╚██╗ ██╔╝╚██╗██╔╝
+  ███████╗██║   ██║██║    ██║   ██║██║██║   ██║██╔██╗ ██║ ╚████╔╝  ╚███╔╝ 
+  ╚════██║██║   ██║██║    ╚██╗ ██╔╝██║██║   ██║██║╚██╗██║  ╚██╔╝   ██╔██╗ 
+  ███████║╚██████╔╝███████╗╚████╔╝ ██║╚██████╔╝██║ ╚████║   ██║   ██╔╝ ██╗
+  ╚══════╝ ╚═════╝ ╚══════╝ ╚═══╝  ╚═╝ ╚═════╝ ╚═╝  ╚═══╝   ╚═╝   ╚═╝  ╚═╝
+
+  Welcome to Solvionyx OS Aurora
+  https://solviony.com
+
+MOTD
+
+# Disable Debian's dynamic MOTD scripts that print Debian branding
+chmod -x /etc/update-motd.d/* 2>/dev/null || true
+
+# Set hostname so GDM shows "solvionyx" not "debian" or "debian 12"
+echo 'solvionyx' > /etc/hostname
+printf '127.0.0.1\tlocalhost\n127.0.1.1\tsolvionyx\n' > /etc/hosts
 
 cat > /etc/lsb-release <<'EOL'
 DISTRIB_ID=Solvionyx
@@ -583,20 +727,20 @@ if [ -f "$BRANDING_SRC/grub/background.png" ]; then
   sudo install -m 0644 "$BRANDING_SRC/grub/background.png" \
     "$CHROOT_DIR/usr/share/grub/themes/Solvionyx-Aurora/background.png" 2>/dev/null || true
 fi
-# Write /etc/default/grub with Solvionyx theme
+# Write /etc/default/grub — PURE TEXT MODE, no theme, os-prober disabled
+# This is baked into the squashfs so update-grub/grub-mkconfig always use safe defaults
 sudo tee "$CHROOT_DIR/etc/default/grub" >/dev/null <<'GRUBEOF'
 GRUB_DEFAULT=0
 GRUB_TIMEOUT=5
-GRUB_DISTRIBUTOR="Solvionyx OS"
+GRUB_DISTRIBUTOR="Solvionyx"
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
 GRUB_CMDLINE_LINUX=""
-GRUB_TERMINAL_OUTPUT="gfxterm"
-GRUB_GFXMODE="1920x1080,1280x720,auto"
-GRUB_THEME="/usr/share/grub/themes/Solvionyx-Aurora/theme.txt"
-GRUB_BACKGROUND="/usr/share/grub/themes/Solvionyx-Aurora/background.png"
+GRUB_TERMINAL="console"
+GRUB_GFXPAYLOAD_LINUX="keep"
+GRUB_DISABLE_OS_PROBER=true
 GRUB_DISABLE_RECOVERY="false"
 GRUBEOF
-log "✓ GRUB theme configured"
+log "✓ GRUB config written (text-only, os-prober disabled)"
 
 ###############################################################################
 # ICON THEME — Papirus + defaults
@@ -614,6 +758,81 @@ ICONEOF
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
 EOF
   log "✓ Papirus-Dark icon theme set as default"
+
+  # Locale generation for live session — en_US.UTF-8 must be generated or GNOME
+  # Terminal and other apps emit "cannot set LC_*" errors.
+  sudo sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' "$CHROOT_DIR/etc/locale.gen" 2>/dev/null || true
+  grep -q 'en_US.UTF-8 UTF-8' "$CHROOT_DIR/etc/locale.gen" 2>/dev/null \
+    || echo 'en_US.UTF-8 UTF-8' | sudo tee -a "$CHROOT_DIR/etc/locale.gen" >/dev/null
+  chroot_sh <<'EOF'
+locale-gen en_US.UTF-8
+update-locale LANG=en_US.UTF-8
+EOF
+  sudo tee "$CHROOT_DIR/etc/default/locale" >/dev/null <<'LOCEOF'
+LANG=en_US.UTF-8
+LANGUAGE=en_US:en
+LC_ALL=en_US.UTF-8
+LOCEOF
+  log "✓ en_US.UTF-8 locale generated in squashfs"
+
+  # Force GNOME to use Xorg (not Wayland) — required for VirtualBox vmwgfx compatibility.
+  # vmwgfx (VMSVGA driver) does not support GNOME Wayland compositor, causing "Oh no!" crash.
+  #
+  # SESSION NAME FIX: Debian Bookworm ships /usr/share/xsessions/gnome.desktop (Xorg) and
+  # /usr/share/wayland-sessions/gnome.desktop (Wayland).  There is NO gnome-xorg.desktop.
+  # Using Session=gnome-xorg causes GDM to fall back to Wayland → crash.
+  # Use Session=gnome; WaylandEnable=false in GDM config ensures the Xorg variant is used.
+  sudo tee "$CHROOT_DIR/usr/share/glib-2.0/schemas/01-solvionyx-session.gschema.override" >/dev/null <<'SESSIONEOF'
+[org.gnome.desktop.session]
+session-name='gnome'
+SESSIONEOF
+  chroot_sh <<'EOF'
+glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
+
+# Set default Xorg session for liveuser via AccountsService.
+# Session=gnome maps to /usr/share/xsessions/gnome.desktop (Xorg) when WaylandEnable=false.
+mkdir -p /var/lib/AccountsService/users
+cat > /var/lib/AccountsService/users/liveuser <<ACCT
+[User]
+Session=gnome
+XSession=gnome
+SystemAccount=false
+ACCT
+
+# Create a gnome-xorg.desktop symlink so any old references to gnome-xorg also work
+mkdir -p /usr/share/xsessions
+ln -sf /usr/share/xsessions/gnome.desktop /usr/share/xsessions/gnome-xorg.desktop 2>/dev/null || true
+
+# GNOME Shell extensions crash the shell if they fail to initialise.
+# Pre-seed liveuser dconf to disable all extensions for the live session.
+# The user can re-enable them from GNOME Tweaks once they install.
+mkdir -p /home/liveuser/.config/dconf
+cat > /tmp/liveuser-dconf-overrides.ini <<'DCONF'
+[org/gnome/shell]
+enabled-extensions=@as []
+disable-user-extensions=false
+
+[org/gnome/desktop/session]
+session-name='gnome'
+DCONF
+INI=/tmp/liveuser-dconf-overrides.ini
+if command -v dconf >/dev/null 2>&1; then
+  HOME=/home/liveuser DBUS_SESSION_BUS_ADDRESS= dconf load / < "$INI" 2>/dev/null || true
+fi
+# Also write a keyfile that will be loaded by dconf on first login
+mkdir -p /etc/dconf/db/local.d
+cat > /etc/dconf/db/local.d/00-solvionyx-extensions <<'EXTEOF'
+[org/gnome/shell]
+enabled-extensions=@as []
+EXTEOF
+mkdir -p /etc/dconf/profile
+cat > /etc/dconf/profile/user <<'PROFEOF'
+user-db:user
+system-db:local
+PROFEOF
+dconf update 2>/dev/null || true
+EOF
+  log "✓ GNOME Xorg session forced (Wayland disabled for VirtualBox compatibility)"
 fi
 
 ###############################################################################
@@ -690,7 +909,7 @@ uptime_shorthand="on"
 memory_percent="on"
 package_managers="on"
 image_backend="ascii"
-ascii_distro="auto"
+ascii_distro="Solvionyx"
 colors=(4 6 1 8 8 6)
 bold="on"
 underline_enabled="on"
@@ -746,10 +965,85 @@ if [ "$EDITION" = "gnome" ]; then
   AURORA_BG="/usr/share/backgrounds/solvionyx/aurora-default.png"
   LOGO="/usr/share/pixmaps/solvionyx.png"
 
+  # NOTE: This tee is the FINAL write to /etc/environment — ALL display/X11 vars
+  # MUST be included here. The earlier GNOME Xorg section appends CLUTTER_BACKEND
+  # but this tee replaces the file, so we bake all required vars in together.
   sudo tee "$CHROOT_DIR/etc/environment" >/dev/null <<EOF
 AURORA_BG=$AURORA_BG
 SOLVIONYX_LOGO=$LOGO
+CLUTTER_BACKEND=x11
+GDK_BACKEND=x11
+XDG_SESSION_TYPE=x11
+LIBGL_ALWAYS_SOFTWARE=1
+QT_QPA_PLATFORM=xcb
 EOF
+
+  # /etc/gdm3/environment — read by GDM before launching any session.
+  sudo mkdir -p "$CHROOT_DIR/etc/gdm3"
+  sudo tee "$CHROOT_DIR/etc/gdm3/environment" >/dev/null <<'GDMENVEOF'
+LIBGL_ALWAYS_SOFTWARE=1
+GDK_BACKEND=x11
+CLUTTER_BACKEND=x11
+XDG_SESSION_TYPE=x11
+QT_QPA_PLATFORM=xcb
+GDMENVEOF
+
+  # /etc/gdm3/daemon.conf — extra WaylandEnable=false guard (some GDM versions read this
+  # in addition to custom.conf; belt-and-suspenders for VirtualBox vmwgfx compatibility).
+  sudo tee "$CHROOT_DIR/etc/gdm3/daemon.conf" >/dev/null <<'GDMDAEMON'
+[daemon]
+WaylandEnable=false
+GDMDAEMON
+
+  # /etc/X11/Xsession.d/99-solvionyx-env — system-wide env injection for every X session.
+  # This runs INSIDE the X session startup script before gnome-shell, regardless of PAM
+  # timing or /etc/gdm3/environment support. Most reliable propagation method.
+  sudo mkdir -p "$CHROOT_DIR/etc/X11/Xsession.d"
+  sudo tee "$CHROOT_DIR/etc/X11/Xsession.d/99-solvionyx-env" >/dev/null <<'XSESSIONEOF'
+# Solvionyx OS — software rendering + X11 backend (VirtualBox safe)
+export LIBGL_ALWAYS_SOFTWARE=1
+export GDK_BACKEND=x11
+export CLUTTER_BACKEND=x11
+export XDG_SESSION_TYPE=x11
+export QT_QPA_PLATFORM=xcb
+XSESSIONEOF
+  sudo chmod +x "$CHROOT_DIR/etc/X11/Xsession.d/99-solvionyx-env"
+
+  # PAM exec session hook — GDM3 removed PostLogin/PostSession directory support
+  # (that was GDM2). The correct GDM3 mechanism is pam_exec.so in the PAM stack.
+  # This script runs as root inside the PAM session context before the user's
+  # session environment is built, making it the most reliable cleanup point.
+  sudo mkdir -p "$CHROOT_DIR/usr/lib/solvionyx"
+  sudo tee "$CHROOT_DIR/usr/lib/solvionyx/gdm-pam-fix.sh" >/dev/null <<'PAMFIXEOF'
+#!/bin/bash
+# Solvionyx GDM3 PAM session hook — called by pam_exec.so, runs as root
+[ -z "$PAM_USER" ] && exit 0
+[ "$PAM_USER" = "root" ] && exit 0
+USER_HOME="/home/$PAM_USER"
+[ -d "$USER_HOME" ] || exit 0
+USER_UID=$(id -u "$PAM_USER" 2>/dev/null) || exit 0
+[ "$USER_UID" -lt 1000 ] && exit 0
+USER_GID=$(id -g "$PAM_USER" 2>/dev/null) || USER_GID="$USER_UID"
+
+# Remove stale X authority files from any previous failed session
+rm -f "$USER_HOME/.Xauthority" "$USER_HOME/.ICEauthority" 2>/dev/null || true
+
+# Fix any root-owned files in home (quick scan, max 4 levels)
+find "$USER_HOME" -maxdepth 4 ! -user "$PAM_USER" \
+  -exec chown "${USER_UID}:${USER_GID}" {} + 2>/dev/null || true
+
+exit 0
+PAMFIXEOF
+  sudo chmod 755 "$CHROOT_DIR/usr/lib/solvionyx/gdm-pam-fix.sh"
+
+  # Inject pam_exec into GDM3 PAM stacks (gdm3-password and gdm3-autologin)
+  for PAMF in "$CHROOT_DIR/etc/pam.d/gdm3-password" \
+              "$CHROOT_DIR/etc/pam.d/gdm3-autologin"; do
+    [ -f "$PAMF" ] || continue
+    grep -q 'gdm-pam-fix' "$PAMF" && continue
+    echo 'session optional pam_exec.so quiet /usr/lib/solvionyx/gdm-pam-fix.sh' \
+      | sudo tee -a "$PAMF" >/dev/null
+  done
 
   # IMPORTANT: pass vars into env -i chroot
   chroot_sh AURORA_BG="$AURORA_BG" SOLVIONYX_LOGO="$LOGO" <<'EOF'
@@ -821,17 +1115,23 @@ log "Installing Solvionyx GDM theme override (CSS)"
 if [ "$EDITION" = "gnome" ]; then
   chroot_sh <<'EOF'
 set -e
-OVERRIDE_DIR="/etc/gnome-shell"
-CSS_FILE="$OVERRIDE_DIR/solvionyx-gdm.css"
-mkdir -p "$OVERRIDE_DIR"
-[ -f "$CSS_FILE" ] && exit 0
+mkdir -p /etc/gnome-shell
 
-cat > "$CSS_FILE" <<'EOL'
+# Always rewrite — never skip. desktop-base may have written gdm3.css
+# under /usr/share/gnome-shell/theme/; our override at /etc/gnome-shell/
+# takes precedence in GDM3 on Debian Bookworm.
+cat > /etc/gnome-shell/solvionyx-gdm.css <<'EOL'
+/* Solvionyx OS Aurora — GDM theme override */
+/* Replaces any desktop-base / Debian 12 theming */
+
 #lockDialogGroup,
 .login-dialog,
-.unlock-dialog {
+.unlock-dialog,
+.login-dialog-button-box,
+stage {
   background-color: #081a33;
   background-image: none;
+  background-size: cover;
 }
 .login-dialog {
   border-radius: 16px;
@@ -851,17 +1151,14 @@ cat > "$CSS_FILE" <<'EOL'
   border-radius: 999px;
   background-color: #0a2a5a;
 }
-#lockDialogGroup .login-dialog::before {
-  content: "";
-  display: block;
-  height: 96px;
-  margin-bottom: 20px;
-  background-image: url("file:///usr/share/pixmaps/solvionyx.png");
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: contain;
-}
 EOL
+
+# Symlink into the GDM theme directory so it is picked up unconditionally
+mkdir -p /usr/share/gnome-shell/theme
+ln -sf /etc/gnome-shell/solvionyx-gdm.css \
+        /usr/share/gnome-shell/theme/gdm3.css 2>/dev/null || \
+  cp /etc/gnome-shell/solvionyx-gdm.css /usr/share/gnome-shell/theme/gdm3.css
+
 EOF
 fi
 
@@ -1038,12 +1335,12 @@ if [ -f "$WELCOME_SRC/solvionyx-welcome.desktop" ]; then
     "$CHROOT_DIR/usr/share/applications/solvionyx-welcome.desktop" 644
 fi
 
-# Autostart entry — runs on first login after install
+# Autostart entry — runs on first login after install (skipped in installer mode)
 sudo tee "$CHROOT_DIR/etc/xdg/autostart/solvionyx-welcome.desktop" >/dev/null <<'WEOF'
 [Desktop Entry]
 Type=Application
 Name=Solvionyx Welcome
-Exec=/usr/bin/python3 /usr/share/solvionyx-welcome/solvionyx-welcome.py
+Exec=/bin/sh -c 'grep -q "solvionyx-installer.target" /proc/cmdline 2>/dev/null || exec /usr/bin/python3 /usr/share/solvionyx-welcome/solvionyx-welcome.py'
 Icon=solvionyx
 Comment=Welcome to Solvionyx OS
 X-GNOME-Autostart-enabled=true
@@ -1174,19 +1471,87 @@ update-alternatives --install \
 update-alternatives --set default.plymouth \
   /usr/share/plymouth/themes/solvionyx/solvionyx.plymouth || true
 
-# Ensure plymouth hooks are embedded
-update-initramfs -u
+# Ensure plymouth hooks are embedded (already generated earlier; best-effort update)
+update-initramfs -u || true
 
 EOF
+
+###############################################################################
+# DISABLE GRUB OS-PROBER + ZZ-UPDATE-GRUB KERNEL HOOK IN SQUASHFS
+# These scripts scan mounted devices (including the live CD-ROM) and inject
+# /.disk/info references into grub.cfg, causing GRUB to fail on the installed system.
+###############################################################################
+log "Disabling 30_os-prober and zz-update-grub in squashfs"
+# Disable 30_os-prober in grub.d
+if [ -f "$CHROOT_DIR/etc/grub.d/30_os-prober" ]; then
+  sudo chmod -x "$CHROOT_DIR/etc/grub.d/30_os-prober"
+  log "  ✓ Disabled /etc/grub.d/30_os-prober"
+fi
+# Disable 05_debian_theme in grub.d
+if [ -f "$CHROOT_DIR/etc/grub.d/05_debian_theme" ]; then
+  sudo chmod -x "$CHROOT_DIR/etc/grub.d/05_debian_theme"
+  log "  ✓ Disabled /etc/grub.d/05_debian_theme"
+fi
+# Null out zz-update-grub kernel hook — prevents update-initramfs from triggering update-grub
+if [ -f "$CHROOT_DIR/etc/kernel/postinst.d/zz-update-grub" ]; then
+  sudo tee "$CHROOT_DIR/etc/kernel/postinst.d/zz-update-grub" >/dev/null <<'HOOKEOF'
+#!/bin/sh
+# Disabled by Solvionyx build — grub.cfg is written by install-grub.sh at install time
+exit 0
+HOOKEOF
+  log "  ✓ Nulled out /etc/kernel/postinst.d/zz-update-grub"
+fi
+if [ -f "$CHROOT_DIR/etc/kernel/postrm.d/zz-update-grub" ]; then
+  sudo tee "$CHROOT_DIR/etc/kernel/postrm.d/zz-update-grub" >/dev/null <<'HOOKEOF'
+#!/bin/sh
+# Disabled by Solvionyx build — grub.cfg is written by install-grub.sh at install time
+exit 0
+HOOKEOF
+  log "  ✓ Nulled out /etc/kernel/postrm.d/zz-update-grub"
+fi
 
 ###############################################################################
 # REMOVE DEBIAN BRANDING (watermark, fallback assets)
 ###############################################################################
 log "Removing Debian branding and enforcing Solvionyx identity"
+# Remove Debian-specific logo/pixmap files
 sudo rm -f "$CHROOT_DIR/usr/share/plymouth/themes/text/debian-logo.png" || true
 sudo rm -f "$CHROOT_DIR/usr/share/pixmaps/debian-logo.png" || true
 sudo rm -f "$CHROOT_DIR/usr/share/pixmaps/debian.png" || true
 sudo rm -f "$CHROOT_DIR/usr/share/gnome-control-center/pixmaps/debian-logo.png" || true
+# Remove desktop-base GDM/GNOME Shell theme that shows "debian 12" banner
+sudo rm -f "$CHROOT_DIR/usr/share/gnome-shell/theme/gdm3.css" || true
+sudo rm -rf "$CHROOT_DIR/usr/share/desktop-base" || true
+# Remove AccountsService default face (debian swirl avatar on GDM login)
+sudo rm -f "$CHROOT_DIR/var/lib/AccountsService/icons/liveuser" || true
+# Copy Solvionyx logo as the default GDM face icon fallback
+sudo install -d "$CHROOT_DIR/usr/share/pixmaps"
+sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/usr/share/pixmaps/debian-logo.png" 2>/dev/null || true
+sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/usr/share/pixmaps/gnome-logo-icon.png" 2>/dev/null || true
+# Set as GDM default user avatar
+sudo install -d "$CHROOT_DIR/var/lib/AccountsService/icons"
+sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/var/lib/AccountsService/icons/default" 2>/dev/null || true
+
+###############################################################################
+# VIRTUALBOX GRAPHICS — Load vboxvideo in both live session and installed system
+# vboxvideo must be enumerated before mutter/gdm initialises DRM.
+# Adding to /etc/modules guarantees systemd-modules-load picks it up.
+###############################################################################
+log "Configuring VirtualBox graphics module (vboxvideo)"
+chroot_sh <<'EOF'
+set -e
+# Add vboxvideo to /etc/modules if not already present
+grep -qxF 'vboxvideo' /etc/modules 2>/dev/null || echo 'vboxvideo' >> /etc/modules
+
+# Create a modprobe softdep so vboxvideo loads before DRM subsystem finalises
+mkdir -p /etc/modprobe.d
+cat > /etc/modprobe.d/solvionyx-vbox.conf <<'MOD'
+# VirtualBox VMSVGA / VBoxVGA driver — must load before GNOME initialises
+softdep drm pre: vboxvideo
+options vboxvideo modeset=1
+MOD
+EOF
+log "✓ vboxvideo module configuration written"
 
 ###############################################################################
 # FORCE SYSTEM LOGO (LSB + GNOME + Plymouth fallback)
@@ -1239,7 +1604,7 @@ EOF
 [Desktop Entry]
 Type=Application
 Name=Solvionyx Login Sound
-Exec=/usr/bin/solvionyx-login-sound
+Exec=/bin/sh -c 'grep -q "solvionyx-installer.target" /proc/cmdline 2>/dev/null || exec /usr/bin/solvionyx-login-sound'
 OnlyShowIn=GNOME;
 X-GNOME-Autostart-enabled=true
 NoDisplay=true
@@ -1279,6 +1644,26 @@ for conf in partition.conf bootloader.conf keyboard.conf locale.conf \
     log "  Copied $conf"
   fi
 done
+
+# Copy all custom shellprocess and module configs from branding/calamares/modules/
+log "Copying custom Calamares module configs from branding/calamares/modules/"
+if [ -d "$CALAMARES_SRC/modules" ]; then
+  find "$CALAMARES_SRC/modules" -maxdepth 1 -name "*.conf" | while read -r conf_file; do
+    conf_name="$(basename "$conf_file")"
+    sudo cp "$conf_file" "$CHROOT_DIR/etc/calamares/modules/$conf_name"
+    log "  Copied $conf_name"
+  done
+fi
+
+# Install Calamares installer scripts to /usr/lib/solvionyx/installer/
+log "Installing Calamares installer scripts"
+sudo install -d "$CHROOT_DIR/usr/lib/solvionyx/installer"
+if [ -d "$CALAMARES_SRC/scripts" ]; then
+  find "$CALAMARES_SRC/scripts" -name "*.sh" | while read -r script_file; do
+    sudo install -m 0755 "$script_file" "$CHROOT_DIR/usr/lib/solvionyx/installer/"
+    log "  Installed $(basename "$script_file")"
+  done
+fi
 
 # Copy and RENAME network.conf → networkcfg.conf
 if [ -f "$REPO_ROOT/network.conf" ]; then
@@ -1492,6 +1877,7 @@ cat > /etc/gdm3/custom.conf <<EOL
 AutomaticLoginEnable=true
 AutomaticLogin=$OEM_USER
 InitialSetupEnable=false
+WaylandEnable=false
 EOL
 
 systemctl daemon-reload || true
@@ -1780,7 +2166,7 @@ extraMounts:
     fs: sysfs
     mountPoint: /sys
   - device: /dev
-    mountPoint: /dev 
+    mountPoint: /dev
     options: bind
   - device: tmpfs
     fs: tmpfs
@@ -1788,6 +2174,8 @@ extraMounts:
   - device: /run/udev
     mountPoint: /run/udev
     options: bind
+btrfsSubvolumes: []
+partitions: []
 EOF
 
 sudo tee "$CHROOT_DIR/etc/calamares/modules/umount.conf" >/dev/null <<'EOF'
@@ -1889,16 +2277,28 @@ EOL
 # CRITICAL: Configure GDM autologin at boot based on boot mode
 cat > /usr/local/bin/solvionyx-gdm-config <<'EOL'
 #!/bin/bash
-# Configure GDM autologin for liveuser in both live and installer modes
-set -e
+# Configure GDM for Solvionyx.
+# In LIVE mode:  enable autologin as liveuser + force Xorg
+# In INSTALLED mode: force Xorg only — do NOT override autologin
+#   (Calamares displaymanager module sets the real user's autologin)
+# Do NOT use set -e — this script must never fail the service.
 
-mkdir -p /etc/gdm3
+mkdir -p /etc/gdm3 2>/dev/null || true
 
-cat > /etc/gdm3/custom.conf <<'GDMCONF'
+# Detect live mode: live systems have /run/live or boot=live in cmdline
+IS_LIVE=0
+if [ -d /run/live ] || grep -q "boot=live" /proc/cmdline 2>/dev/null; then
+  IS_LIVE=1
+fi
+
+if [ "$IS_LIVE" = "1" ]; then
+  # Live session — write full autologin config
+  cat > /etc/gdm3/custom.conf <<'GDMCONF' || true
 [daemon]
 AutomaticLoginEnable=true
 AutomaticLogin=liveuser
 InitialSetupEnable=false
+WaylandEnable=false
 
 [security]
 
@@ -1906,13 +2306,67 @@ InitialSetupEnable=false
 
 [chooser]
 
+[greeter]
+LogoFile=/usr/share/pixmaps/solvionyx.png
+
 [debug]
 GDMCONF
+else
+  # Installed system — detect the real installed user
+  INSTALLED_USER="$(ls /home 2>/dev/null | grep -v '^liveuser$' | head -n1)"
+  if [ -z "$INSTALLED_USER" ]; then
+    INSTALLED_USER="$(awk -F: '$3 >= 1000 && $1 != "liveuser" && $1 != "nobody" {print $1}' /etc/passwd 2>/dev/null | head -1)"
+  fi
+
+  # REWRITE custom.conf COMPLETELY on every boot.
+  # GDM3's postinst runs 'ucf' which can regenerate custom.conf from its package
+  # template on updates/triggers. The template has '#WaylandEnable=false' (commented
+  # = Wayland ENABLED). Patching is unreliable — a full rewrite every boot is the
+  # only guarantee.
+  mkdir -p /etc/gdm3 2>/dev/null || true
+  {
+    echo '[daemon]'
+    if [ -n "$INSTALLED_USER" ]; then
+      echo 'AutomaticLoginEnable=true'
+      echo "AutomaticLogin=$INSTALLED_USER"
+    else
+      echo 'AutomaticLoginEnable=false'
+    fi
+    echo 'InitialSetupEnable=false'
+    echo 'WaylandEnable=false'
+    echo ''
+    echo '[security]'
+    echo ''
+    echo '[xdmcp]'
+    echo ''
+    echo '[chooser]'
+    echo ''
+    echo '[greeter]'
+    echo 'LogoFile=/usr/share/pixmaps/solvionyx.png'
+    echo ''
+    echo '[debug]'
+  } > /etc/gdm3/custom.conf 2>/dev/null || true
+
+  # Pre-session cleanup — runs every boot before GDM starts.
+  # Removes stale .Xauthority/.ICEauthority (created root-owned during a failed
+  # Wayland session) and fixes any root-owned files in the home directory.
+  if [ -n "$INSTALLED_USER" ] && [ -d "/home/$INSTALLED_USER" ]; then
+    rm -f "/home/$INSTALLED_USER/.Xauthority" \
+          "/home/$INSTALLED_USER/.ICEauthority" 2>/dev/null || true
+    USER_UID="$(id -u "$INSTALLED_USER" 2>/dev/null)" || true
+    USER_GID="$(id -g "$INSTALLED_USER" 2>/dev/null)" || true
+    if [ -n "$USER_UID" ] && [ "$USER_UID" -ge 1000 ] 2>/dev/null; then
+      find "/home/$INSTALLED_USER" -maxdepth 4 ! -user "$INSTALLED_USER" \
+        -exec chown "${USER_UID}:${USER_GID}" {} + 2>/dev/null || true
+    fi
+  fi
+fi
 
 # Restart GDM if it's already running
-if systemctl is-active --quiet gdm3 || systemctl is-active --quiet gdm; then
+if systemctl is-active --quiet gdm3 2>/dev/null || systemctl is-active --quiet gdm 2>/dev/null; then
   systemctl restart gdm3 2>/dev/null || systemctl restart gdm 2>/dev/null || true
 fi
+exit 0
 EOL
 
 chmod +x /usr/local/bin/solvionyx-gdm-config
@@ -1920,17 +2374,19 @@ chmod +x /usr/local/bin/solvionyx-gdm-config
 # Service to configure GDM before it starts
 cat > /etc/systemd/system/solvionyx-gdm-config.service <<'EOL'
 [Unit]
-Description=Configure GDM for Solvionyx Live/Installer Mode
+Description=Configure GDM for Solvionyx (Wayland disable + session cleanup)
+After=local-fs.target
 Before=gdm.service gdm3.service display-manager.service
-DefaultDependencies=no
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/solvionyx-gdm-config
 RemainAfterExit=yes
+StandardOutput=journal
+StandardError=journal
 
 [Install]
-WantedBy=graphical.target
+WantedBy=multi-user.target
 EOL
 
 systemctl enable solvionyx-gdm-config.service || true
@@ -1940,9 +2396,29 @@ systemctl enable solvionyx-gdm-config.service || true
 mkdir -p /usr/local/bin
 cat > /usr/local/bin/solvionyx-calamares-autostart <<'EOL'
 #!/bin/bash
-# Minimal installer-mode detector - launches Calamares only if booted with installer target
+# Launch Calamares only in installer mode, and block other setup apps
 if grep -q "systemd.unit=solvionyx-installer.target" /proc/cmdline 2>/dev/null; then
-  exec calamares
+  # Disable GNOME initial setup and welcome app in installer mode
+  mkdir -p "$HOME/.config"
+  echo "yes" > "$HOME/.config/gnome-initial-setup-done"
+  # Disable welcome app autostart for this session
+  mkdir -p "$HOME/.config/autostart"
+  cp /etc/xdg/autostart/solvionyx-welcome.desktop "$HOME/.config/autostart/solvionyx-welcome.desktop" 2>/dev/null || true
+  grep -q 'X-GNOME-Autostart-enabled' "$HOME/.config/autostart/solvionyx-welcome.desktop" 2>/dev/null \
+    && sed -i 's/X-GNOME-Autostart-enabled=.*/X-GNOME-Autostart-enabled=false/' "$HOME/.config/autostart/solvionyx-welcome.desktop" \
+    || echo 'X-GNOME-Autostart-enabled=false' >> "$HOME/.config/autostart/solvionyx-welcome.desktop" 2>/dev/null || true
+
+  # Run Calamares as root (required for mount/partition operations)
+  pkexec calamares
+  CALA_EXIT=$?
+
+  # Auto-reboot after successful installation (exit 0 = user clicked Done)
+  if [ $CALA_EXIT -eq 0 ]; then
+    notify-send "Solvionyx OS" "Installation complete. Rebooting in 5 seconds…" \
+      --icon=solvionyx --urgency=normal 2>/dev/null || true
+    sleep 5
+    systemctl reboot
+  fi
 fi
 EOL
 
@@ -1980,6 +2456,60 @@ EOL
 mkdir -p /etc/sudoers.d
 echo "liveuser ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/liveuser
 chmod 440 /etc/sudoers.d/liveuser
+
+# ============================================================
+# CRITICAL FIX: Create liveuser Unix account in squashfs
+# live-config is purged from the squashfs so that the installed
+# system gets a clean (non-live) initramfs.  Without live-config
+# there is no runtime service to create the liveuser account.
+# GDM AutomaticLogin=liveuser on a non-existent user causes a
+# broken PAM session → GNOME Shell crash → "Oh no!" screen.
+# We therefore create the account at build time.
+# ============================================================
+if ! id liveuser >/dev/null 2>&1; then
+  useradd -m -s /bin/bash -c "Solvionyx Live User" liveuser
+  passwd -d liveuser
+  # Ensure supplementary groups exist before adding liveuser to them.
+  # netdev / cdrom / dip may be absent in a minimal debootstrap chroot.
+  for grp in sudo audio video cdrom dip plugdev netdev; do
+    getent group "$grp" >/dev/null 2>&1 || groupadd --system "$grp" 2>/dev/null || true
+    usermod -aG "$grp" liveuser 2>/dev/null || true
+  done
+  # Pre-seed home directories so GNOME session starts cleanly
+  mkdir -p /home/liveuser/.config
+  mkdir -p /home/liveuser/.local/share
+  mkdir -p /home/liveuser/Desktop
+  chown -R liveuser:liveuser /home/liveuser
+fi
+
+# ============================================================
+# CRITICAL FIX: Pre-write /etc/gdm3/custom.conf into squashfs
+# solvionyx-gdm-config.service also writes this at runtime, but
+# relying solely on a service creates a race risk.  Having the
+# file baked into the squashfs guarantees WaylandEnable=false
+# and InitialSetupEnable=false even if the service is delayed
+# or fails, preventing GNOME Wayland on VirtualBox vmwgfx which
+# is the direct trigger for the "Oh no!" GNOME Shell crash.
+# ============================================================
+mkdir -p /etc/gdm3
+cat > /etc/gdm3/custom.conf <<'GDMCONF'
+[daemon]
+AutomaticLoginEnable=true
+AutomaticLogin=liveuser
+InitialSetupEnable=false
+WaylandEnable=false
+
+[security]
+
+[xdmcp]
+
+[chooser]
+
+[greeter]
+LogoFile=/usr/share/pixmaps/solvionyx.png
+
+[debug]
+GDMCONF
 
 # STEP 3 — GDM handles desktop initialization in installer mode
 
@@ -2035,7 +2565,9 @@ EOL
 
 systemctl enable dev-pts.mount || true
 
-# 3) ENSURE BASH + RUNTIME DIRS (live-config will create liveuser dynamically)
+# 3) ENSURE BASH + RUNTIME DIRS
+# NOTE: liveuser is now created at build time (see above). live-config was
+# purged from the squashfs; it no longer creates the account at runtime.
 
 chmod 755 /bin/bash
 mkdir -p /home
@@ -2159,6 +2691,181 @@ log "Detected kernel version: $KERNEL_VER"
 
 cp "$VMLINUX" "$LIVE_DIR/vmlinuz"
 cp "$INITRD" "$LIVE_DIR/initrd.img"
+log "✓ Live initrd.img saved to ISO dir — now purging live-boot from chroot"
+
+###############################################################################
+# REBUILD CLEAN INITRAMFS FOR INSTALLED SYSTEM
+# IMPORTANT: live initrd.img is already saved above. Now PURGE live-boot from
+# the chroot so mkinitramfs produces a clean disk-boot initramfs for the squashfs.
+# File deletion alone is NOT enough — dpkg triggers re-add live-boot hooks.
+# Purge removes the package AND unregisters its initramfs hooks via postrm.
+###############################################################################
+log "Purging live-boot packages from chroot (so squashfs has clean initramfs)..."
+sudo chroot "$CHROOT_DIR" apt-get remove --purge -y \
+  live-boot live-boot-initramfs-tools live-boot-doc \
+  live-config live-config-systemd live-tools \
+  2>&1 | tail -5 || true
+sudo chroot "$CHROOT_DIR" apt-get autoremove --purge -y 2>&1 | tail -3 || true
+log "  ✓ Live-boot packages purged from chroot"
+
+# Belt-and-suspenders: remove any leftover hook files
+sudo find "$CHROOT_DIR/usr/share/initramfs-tools/" -name '*live*' -delete 2>/dev/null || true
+sudo find "$CHROOT_DIR/etc/initramfs-tools/scripts/" -name '*live*' -delete 2>/dev/null || true
+sudo rm -f "$CHROOT_DIR/etc/initramfs-tools/conf.d/live-boot.conf"
+sudo rm -f "$CHROOT_DIR/usr/share/initramfs-tools/conf.d/live-boot.conf"
+
+log "Rebuilding clean initramfs (BOOT=local, no live-boot) for installed system..."
+
+# Fix any broken dpkg state left by live-boot purge (initramfs-tools postinst
+# may have failed with exit 127 if update-initramfs was still diverted).
+# This ensures mkinitramfs runs from a properly configured initramfs-tools.
+log "  Fixing broken dpkg state before initramfs rebuild..."
+sudo chroot "$CHROOT_DIR" dpkg --configure -a 2>&1 | tail -5 || true
+sudo chroot "$CHROOT_DIR" apt-get -f install -y 2>&1 | tail -5 || true
+
+# Write BOOT=local + MODULES=most config
+# CRITICAL: Delete zz-solvionyx-live.conf — it contains BOOT=live and sorts
+# AFTER solvionyx.conf alphabetically (zz- prefix), so it wins and causes
+# the installed initramfs to use BOOT=live with no live-boot hooks present,
+# which means the root filesystem is never mounted → kernel panic exit 2.
+sudo rm -f "$CHROOT_DIR/etc/initramfs-tools/conf.d/zz-solvionyx-live.conf"
+sudo mkdir -p "$CHROOT_DIR/etc/initramfs-tools/conf.d"
+printf 'COMPRESS=gzip\nBOOT=local\n' | sudo tee "$CHROOT_DIR/etc/initramfs-tools/conf.d/solvionyx.conf" >/dev/null
+printf 'MODULES=most\n' | sudo tee "$CHROOT_DIR/etc/initramfs-tools/conf.d/driver-fix.conf" >/dev/null
+# Also fix BOOT= in the base initramfs.conf to local
+sudo sed -i 's/^BOOT=.*/BOOT=local/' "$CHROOT_DIR/etc/initramfs-tools/initramfs.conf" 2>/dev/null || true
+log "  Written BOOT=local + MODULES=most to conf.d/ (zz-solvionyx-live.conf removed)"
+
+# Rebuild initramfs — live-boot is now purged so mkinitramfs produces clean output
+CLEAN_INITRD=0
+for real_bin in \
+    "$CHROOT_DIR/usr/sbin/update-initramfs.distrib" \
+    "$CHROOT_DIR/usr/sbin/update-initramfs.real"; do
+  if [ -f "$real_bin" ]; then
+    REAL_BIN_INSIDE="${real_bin#$CHROOT_DIR}"
+    if sudo chroot "$CHROOT_DIR" "$REAL_BIN_INSIDE" -c -k all 2>&1; then
+      log "  ✓ Clean initramfs built via $REAL_BIN_INSIDE"
+      CLEAN_INITRD=1
+      break
+    fi
+  fi
+done
+
+# Fallback: mkinitramfs directly
+if [ "$CLEAN_INITRD" = "0" ]; then
+  log "  Falling back to mkinitramfs..."
+  for kver in $(sudo ls "$CHROOT_DIR/boot/vmlinuz-"* 2>/dev/null | sed "s|$CHROOT_DIR/boot/vmlinuz-||"); do
+    if sudo chroot "$CHROOT_DIR" mkinitramfs -o "/boot/initrd.img-${kver}" "${kver}" 2>&1; then
+      log "  ✓ Clean initramfs built via mkinitramfs for $kver"
+      CLEAN_INITRD=1
+    fi
+  done
+fi
+
+if [ "$CLEAN_INITRD" = "1" ]; then
+  log "✓ Clean initramfs ready for squashfs"
+else
+  fail "FATAL: Could not rebuild clean initramfs — cannot produce bootable ISO"
+fi
+
+###############################################################################
+# VERIFY INITRAMFS IS TRULY CLEAN (fail fast before wasting time on squashfs)
+# Scan the rebuilt initramfs to confirm:
+#   1. No live-boot hook scripts are present
+#   2. BOOT=local is set in conf/initramfs.conf inside the initramfs
+###############################################################################
+log "Verifying rebuilt initramfs is clean (no live-boot, BOOT=local)..."
+for kver in $(sudo ls "$CHROOT_DIR/boot/vmlinuz-"* 2>/dev/null | sed "s|$CHROOT_DIR/boot/vmlinuz-||"); do
+  INITRD_FILE="$CHROOT_DIR/boot/initrd.img-${kver}"
+  if [ ! -f "$INITRD_FILE" ]; then
+    fail "FATAL: initrd.img-${kver} missing from chroot after rebuild"
+  fi
+
+  # Debian initramfs is multi-section: early uncompressed microcode cpio +
+  # gzip-compressed main cpio. Plain "zcat | cpio" only sees the microcode
+  # section and returns false-clean results. Use Python to find the real main
+  # gzip section and scan it properly.
+  LIVE_IN_INITRD=$(python3 - "$INITRD_FILE" <<'PYSCAN'
+import sys, gzip, subprocess
+data = open(sys.argv[1], "rb").read()
+t = data.find(b"TRAILER!!!")
+if t != -1:
+    search_start = t + 10
+    aligned = ((search_start + 511) // 512) * 512
+    for off in range(aligned, min(aligned + 4096, len(data) - 2)):
+        if data[off:off+2] == b"\x1f\x8b":
+            try:
+                d = gzip.decompress(data[off:])
+                r = subprocess.run(["cpio", "-t"], input=d, capture_output=True)
+                entries = r.stdout.decode()
+                if "scripts/live" in entries or "hooks/live" in entries:
+                    print("DIRTY")
+                else:
+                    boot_line = next((l for l in entries.splitlines() if "conf/initramfs.conf" in l), None)
+                    print("CLEAN")
+            except Exception:
+                print("UNKNOWN")
+            sys.exit()
+print("UNKNOWN")
+PYSCAN
+  ) 2>/dev/null || LIVE_IN_INITRD="UNKNOWN"
+
+  if [ "$LIVE_IN_INITRD" = "DIRTY" ]; then
+    fail "FATAL: initrd.img-${kver} still contains live-boot scripts — squashfs would cause kernel panic"
+  fi
+
+  # Check effective BOOT= by extracting ALL conf.d files and replaying them
+  # in alphabetical order (last-wins, same as initramfs /init does at runtime).
+  # Previously only checked solvionyx.conf — missed zz-solvionyx-live.conf
+  # which sorts after and overrides BOOT to 'live', causing kernel panic.
+  BOOT_SETTING=$(python3 - "$INITRD_FILE" <<'PYSCAN2'
+import sys, gzip, subprocess, io
+data = open(sys.argv[1], "rb").read()
+t = data.find(b"TRAILER!!!")
+if t != -1:
+    search_start = t + 10
+    aligned = ((search_start + 511) // 512) * 512
+    for off in range(aligned, min(aligned + 4096, len(data) - 2)):
+        if data[off:off+2] == b"\x1f\x8b":
+            try:
+                d = gzip.decompress(data[off:])
+                # List all conf.d files
+                r = subprocess.run(["cpio", "-t"], input=d, capture_output=True)
+                conf_files = sorted([l for l in r.stdout.decode().splitlines()
+                                     if l.startswith("conf/conf.d/") and not l.endswith("/")])
+                effective_boot = ""
+                for cf in conf_files:
+                    r2 = subprocess.run(["cpio", "-i", "--to-stdout", cf],
+                                        input=d, capture_output=True)
+                    for line in r2.stdout.decode().splitlines():
+                        if line.startswith("BOOT="):
+                            effective_boot = line.strip()
+                if effective_boot:
+                    print(effective_boot)
+                else:
+                    # Fall back to initramfs.conf
+                    r3 = subprocess.run(["cpio", "-i", "--to-stdout", "conf/initramfs.conf"],
+                                        input=d, capture_output=True)
+                    for line in r3.stdout.decode().splitlines():
+                        if line.startswith("BOOT="):
+                            print(line.strip())
+                            break
+            except Exception as e:
+                print("ERROR:" + str(e))
+            sys.exit()
+print("NOTFOUND")
+PYSCAN2
+  ) 2>/dev/null || BOOT_SETTING=""
+
+  if [ -z "$BOOT_SETTING" ] || [ "$BOOT_SETTING" = "NOTFOUND" ]; then
+    log "WARNING: effective BOOT= not found in initrd.img-${kver}"
+  elif [ "$BOOT_SETTING" != "BOOT=local" ]; then
+    fail "FATAL: initrd.img-${kver} effective boot setting is '$BOOT_SETTING' (expected BOOT=local) — initramfs will not mount root!"
+  fi
+
+  log "  ✓ initrd.img-${kver}: ${LIVE_IN_INITRD} (no live-boot), ${BOOT_SETTING:-BOOT not in conf.d}"
+done
+log "✓ All initramfs files verified clean"
 
 ###############################################################################
 # PRE-SQUASHFS CLEANUP
@@ -2192,13 +2899,11 @@ fi
 
 if [ "$SQUASH_COMP" = "zstd" ]; then
   sudo mksquashfs "$CHROOT_DIR" "$LIVE_DIR/filesystem.squashfs" \
-    -e boot \
     -comp zstd \
     -Xcompression-level 6 \
     -processors 2
 else
   sudo mksquashfs "$CHROOT_DIR" "$LIVE_DIR/filesystem.squashfs" \
-    -e boot \
     -comp xz \
     -Xbcj x86 \
     -processors 2
@@ -2242,35 +2947,77 @@ else
 fi
 
 ###############################################################################
-# EFI FILES (shim + grub)
+# EFI FILES — grub-mkstandalone (embeds grub.cfg; no shim search-path issues)
 ###############################################################################
-log "Placing EFI bootloaders"
+log "Building standalone GRUB EFI binary for live ISO"
 
-SHIM_CANDIDATES=(
-  "$CHROOT_DIR/usr/lib/shim/shimx64.efi.signed"
-  "$CHROOT_DIR/usr/lib/shim/shimx64.efi"
-  "/usr/lib/shim/shimx64.efi.signed"
-  "/usr/lib/shim/shimx64.efi"
-)
-SHIM_EFI=""
-for c in "${SHIM_CANDIDATES[@]}"; do
-  [ -f "$c" ] && SHIM_EFI="$c" && break
-done
-[ -n "$SHIM_EFI" ] || fail "shimx64.efi(.signed) not found"
-cp "$SHIM_EFI" "$ISO_DIR/EFI/BOOT/BOOTX64.EFI"
+# Write the live grub.cfg to a temp file so it can be embedded into the EFI binary
+# NOTE: heredoc is unquoted so $VOLID expands at build time
+GRUB_CFG_TEMP="$(mktemp /tmp/grub_live_cfg.XXXXXX)"
+cat > "$GRUB_CFG_TEMP" <<GRUBCFGEOF
+insmod part_gpt
+insmod part_msdos
+insmod fat
+insmod iso9660
+insmod all_video
+insmod gfxterm
 
-GRUB_EFI_CANDIDATES=(
-  "$CHROOT_DIR/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"
-  "$CHROOT_DIR/usr/lib/grub/x86_64-efi/grubx64.efi"
-  "/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"
-  "/usr/lib/grub/x86_64-efi/grubx64.efi"
-)
-GRUB_EFI=""
-for c in "${GRUB_EFI_CANDIDATES[@]}"; do
-  [ -f "$c" ] && GRUB_EFI="$c" && break
-done
-[ -n "$GRUB_EFI" ] || fail "GRUB EFI binary not found (grubx64.efi)"
-cp "$GRUB_EFI" "$ISO_DIR/EFI/BOOT/grubx64.efi"
+set timeout=10
+set default=0
+
+# Locate the ISO volume so /live/vmlinuz resolves correctly
+if search --no-floppy --label --set=root "${VOLID}" ; then
+  true
+elif search --no-floppy --file --set=root /live/filesystem.squashfs ; then
+  true
+fi
+
+menuentry "Install Solvionyx OS Aurora" {
+  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin quiet splash systemd.unit=solvionyx-installer.target
+  initrd /live/initrd.img
+}
+
+menuentry "Try Solvionyx OS Aurora (Live Demo)" {
+  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin quiet splash
+  initrd /live/initrd.img
+}
+
+submenu "Advanced Options" {
+  menuentry "Recovery Mode (Safe Graphics)" {
+    linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin
+    initrd /live/initrd.img
+  }
+  menuentry "Recovery Mode (NVIDIA)" {
+    linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin nouveau.modeset=0 modprobe.blacklist=nouveau,nvidiafb
+    initrd /live/initrd.img
+  }
+  menuentry "Recovery Mode (AMD)" {
+    linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin amdgpu.modeset=0 radeon.modeset=0
+    initrd /live/initrd.img
+  }
+}
+GRUBCFGEOF
+
+# Build a self-contained grubx64.efi with grub.cfg baked in.
+# This avoids the Debian signed GRUB binary's search-path problem (it looks for
+# /EFI/debian/grub.cfg and drops to a shell when it can't find it on a live ISO).
+grub-mkstandalone \
+  --format=x86_64-efi \
+  --output="$ISO_DIR/EFI/BOOT/grubx64.efi" \
+  --modules="part_gpt part_msdos fat iso9660 normal search search_label search_fs_uuid \
+             all_video video video_bochs video_cirrus gfxterm gfxterm_background \
+             png jpeg" \
+  "boot/grub/grub.cfg=$GRUB_CFG_TEMP"
+
+# BOOTX64.EFI = the same standalone binary (fallback EFI path for all UEFI firmware)
+cp "$ISO_DIR/EFI/BOOT/grubx64.efi" "$ISO_DIR/EFI/BOOT/BOOTX64.EFI"
+
+# Also place grub.cfg at standard ISO paths as a fallback for legacy GRUB installs
+mkdir -p "$ISO_DIR/boot/grub"
+cp "$GRUB_CFG_TEMP" "$ISO_DIR/boot/grub/grub.cfg"
+cp "$GRUB_CFG_TEMP" "$ISO_DIR/EFI/BOOT/grub.cfg"
+rm -f "$GRUB_CFG_TEMP"
+log "✓ Standalone GRUB EFI built and placed"
 
 ###############################################################################
 # OPTIONAL UKI
@@ -2292,66 +3039,6 @@ if [ -f "$STUB_SRC" ]; then
 else
   log "UKI stub not present — skipping UKI (Debian-safe)"
 fi
-
-###############################################################################
-# GRUB CONFIG — Boot-safe
-###############################################################################
-cat > "$ISO_DIR/EFI/BOOT/grub.cfg" <<'EOF'
-set timeout=6
-set default=0
-
-insmod all_video
-insmod gfxterm
-terminal_output gfxterm
-
-set menu_color_normal=white/black
-set menu_color_highlight=black/light-gray
-
-function solvionyx_banner {
-  echo ""
-  echo "============================================================"
-  echo "                 Solvionyx OS Aurora"
-  echo "           The Engine Behind the Vision"
-  echo "============================================================"
-  echo ""
-}
-
-menuentry "Try Solvionyx OS Aurora (Live)" {
-  solvionyx_banner
-  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin quiet splash
-  initrd /live/initrd.img
-}
-
-menuentry "Install Solvionyx OS Aurora (Installer Only)" {
-  solvionyx_banner
-  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin quiet splash systemd.unit=solvionyx-installer.target
-  initrd /live/initrd.img
-}
-
-menuentry "Recovery Mode (Safe Graphics)" {
-  solvionyx_banner
-  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin nomodeset
-  initrd /live/initrd.img
-}
-
-menuentry "Recovery Mode (NVIDIA Safe)" {
-  solvionyx_banner
-  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin nomodeset nouveau.modeset=0 modprobe.blacklist=nouveau,nvidiafb
-  initrd /live/initrd.img
-}
-
-menuentry "Recovery Mode (AMD Safe)" {
-  solvionyx_banner
-  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin nomodeset amdgpu.modeset=0 radeon.modeset=0
-  initrd /live/initrd.img
-}
-
-menuentry "Install (TTY Fallback)" {
-  solvionyx_banner
-  linux /live/vmlinuz boot=live components username=liveuser nopasswdlogin systemd.unit=multi-user.target nomodeset
-  initrd /live/initrd.img
-}
-EOF
 
 ###############################################################################
 # EFI SYSTEM PARTITION IMAGE

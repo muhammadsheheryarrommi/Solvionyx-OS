@@ -2,7 +2,7 @@
 Type=Application
 Name=Solvy Tray
 Comment=Solvy system tray icon
-Exec=/usr/bin/python3 /opt/solvionyx-ai/solvy-tray.py
+Exec=/bin/sh -c 'grep -q "solvionyx-installer.target" /proc/cmdline 2>/dev/null || exec /usr/bin/python3 /opt/solvionyx-ai/solvy-tray.py'
 Icon=assistant
 Terminal=false
 Categories=Utility;
