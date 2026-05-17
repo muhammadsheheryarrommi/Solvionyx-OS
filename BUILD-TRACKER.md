@@ -2,20 +2,21 @@
 **Calamares Version:** 3.2.61 (from Debian 12 Bookworm repos)
 **VirtualBox:** EFI enabled, 8 GB RAM, 51.95 GB disk
 **Build System:** WSL2 Ubuntu → `build/builder_v6_ultra.sh`
+**Status:** Our 169th build completed successfully
 
 ---
 
-## BUILD 142 — CURRENT BUILD (GNOME live session fix)
-**Date:** Apr 17, 2026
+## BUILD 169 — CURRENT BUILD
+**Date:** May 17, 2026
 **Previous symptom:** Build 141 ISO boots, GRUB loads, kernel boots, but GNOME Shell immediately crashes on the live desktop with "Oh no! Something has gone wrong."
 
 ### Root Causes Found (complete audit)
 
 | # | Severity | Bug | Fix |
 |---|----------|-----|-----|
-| 1 | 🔴 CRITICAL | `liveuser` Unix account never created in squashfs | Added `useradd -m liveuser` + `passwd -d` + `usermod -aG` at build time |
-| 2 | 🔴 CRITICAL | `/etc/environment` overwritten by Visual Sync section, losing `CLUTTER_BACKEND=x11` and `GDK_BACKEND=x11` | All X11 display vars now included in the single authoritative `tee` write |
-| 3 | 🟠 HIGH | `/etc/gdm3/custom.conf` not pre-written into squashfs — `WaylandEnable=false` only existed in a runtime service | `/etc/gdm3/custom.conf` now baked into squashfs at build time |
+| 1 |  CRITICAL | `liveuser` Unix account never created in squashfs | Added `useradd -m liveuser` + `passwd -d` + `usermod -aG` at build time |
+| 2 |  CRITICAL | `/etc/environment` overwritten by Visual Sync section, losing `CLUTTER_BACKEND=x11` and `GDK_BACKEND=x11` | All X11 display vars now included in the single authoritative `tee` write |
+| 3 |  HIGH | `/etc/gdm3/custom.conf` not pre-written into squashfs — `WaylandEnable=false` only existed in a runtime service | `/etc/gdm3/custom.conf` now baked into squashfs at build time |
 
 ### Details
 
@@ -65,7 +66,7 @@ EOF
 
 ### Builds 90–102 — ISO Produced, No Bootable Option After Install
 **Date Range:** Mar 15 – Mar 25, 2026
-**Build Result:** ✅ ISO produced, ❌ VirtualBox: "No bootable option or device was found"
+**Build Result:**  ISO produced,  VirtualBox: "No bootable option or device was found"
 **Root Cause (unknown at the time):** Multiple layered problems with Calamares config
 **Fix Applied:** None — problem not yet diagnosed
 **Outcome:** All ISOs booted to live environment, but after clicking Install + Done + reboot, system failed to boot from disk
@@ -74,7 +75,7 @@ EOF
 
 ### Builds 103–107 — Partitions Not Formatted
 **Date Range:** Mar 26–28, 2026
-**Build Result:** ✅ ISO produced
+**Build Result:**  ISO produced
 **Installer Symptom:** Installer ran but disk had wrong partition layout (only 1 partition instead of 2), swap partition appeared and broke formatting
 **Root Cause:** `partition.conf` had conflicting swap configuration:
 ```yaml
@@ -97,7 +98,7 @@ userSwapChoices:
 
 ### Build 108 — No Modules Executing At All
 **Date Range:** Mar 30, 2026
-**Build Result:** ✅ ISO produced
+**Build Result:**  ISO produced
 **Installer Symptom:** Installation appeared to "complete" instantly with no real work done
 **Root Cause:** Custom shellprocess instances (`unpack`, `machineid`, `timezone`, `install-grub`) were listed in the exec sequence but NEVER declared in the `instances:` section of `settings.conf`. Calamares silently skipped them.
 **Fix Applied:** Added full `instances:` block to `branding/calamares/settings.conf`:
@@ -119,33 +120,33 @@ instances:
     module: shellprocess
     config: shellprocess-install-grub.conf
 ```
-**Outcome:** ❌ "Command /bin/bash failed to start" — new error
+**Outcome:**  "Command /bin/bash failed to start" — new error
 
 ---
 
 ### Builds 109–110 — "bash failed to start" Error
 **Date Range:** Mar 30–31, 2026
-**Build Result:** ✅ ISO produced
+**Build Result:**  ISO produced
 **Installer Symptom:** Calamares showed "Command /bin/bash failed to start" immediately
 **Root Cause:** A stray invalid `partition:` config block was present at the TOP of `settings.conf` (above the proper keys), breaking YAML parsing and causing Calamares to fail on initialization
 **Fix Applied:** Removed the invalid `partition:` block entirely from `settings.conf`
-**Outcome:** ❌ Same "bash failed to start" error
+**Outcome:**  Same "bash failed to start" error
 
 ---
 
 ### Builds 111–112 — Still "bash failed to start"
 **Date Range:** Mar 31 – Apr 1, 2026
-**Build Result:** ✅ ISO produced
+**Build Result:**  ISO produced
 **Installer Symptom:** Same "bash failed to start"
 **Root Cause Investigated:** Thought `---` YAML document separator was required in shellprocess configs
 **Fix Applied (Build 112):** Added `---` to top of all shellprocess `.conf` files
-**Outcome:** ❌ Still failed — wrong hypothesis
+**Outcome:**  Still failed — wrong hypothesis
 
 ---
 
 ### Build 113 — Discovered `args:` Is Unsupported in Calamares 3.2.x
 **Date Range:** Apr 1, 2026
-**Build Result:** ✅ ISO produced
+**Build Result:**  ISO produced
 **Root Cause Found:** Calamares 3.2.x shellprocess module **completely ignores** the `args:` key. The original configs used:
 ```yaml
 script:
@@ -160,13 +161,13 @@ This silently did nothing — `/bin/bash` was run with no arguments, causing "ba
 script:
   - /usr/lib/solvionyx/installer/unpack.sh
 ```
-**Outcome:** ✅ Scripts now execute — but ❌ `@@ROOT@@` substitution not working inside scripts
+**Outcome:**  Scripts now execute — but  `@@ROOT@@` substitution not working inside scripts
 
 ---
 
 ### Build 114 — `@@ROOT@@` Not Substituted Inside Script Bodies
 **Date Range:** Apr 2, 2026
-**Build Result:** ✅ ISO produced
+**Build Result:**  ISO produced
 **Installer Symptom:** "No space left on device" at 21% — extracting to literal directory named `@@ROOT@@`
 **Root Cause:** Scripts used `TARGET="${1:-@@ROOT@@}"` as fallback — but `@@ROOT@@` inside bash scripts is NEVER substituted (substitution only happens in YAML string values). With no `$1` argument, it used the literal string `@@ROOT@@` as the target directory
 **Fix Applied:** 
@@ -177,13 +178,13 @@ script:
   - /usr/lib/solvionyx/installer/unpack.sh
   - "@@ROOT@@"
 ```
-**Outcome:** ✅ `@@ROOT@@` substituted correctly — but ❌ "No space left" still: mount still failing
+**Outcome:**  `@@ROOT@@` substituted correctly — but  "No space left" still: mount still failing
 
 ---
 
 ### Build 115 — Partitions Not Mounting (Confirmed with Diagnostics)
 **Date Range:** Apr 2, 2026
-**Build Result:** ✅ ISO produced
+**Build Result:**  ISO produced
 **Installer Symptom:** "No space left on device" — files extracting to tmpfs RAM (only ~4 GB)
 **Root Cause Found:** Added diagnostics to `unpack.sh`. Output showed:
 ```
@@ -192,29 +193,29 @@ Extracting to /tmp/calamares-root-xxx which is on tmpfs (RAM)
 ```
 The `mount` module was silently failing — partitions were formatted but never mounted
 **Fix Applied:** Added diagnostic output to `unpack.sh` to confirm mount state
-**Outcome:** ❌ Mount module still failing — needed to find root cause
+**Outcome:**  Mount module still failing — needed to find root cause
 
 ---
 
 ### Build 116 — `shellprocess@format-check` Breaking UUID Tracking
 **Date Range:** Apr 2, 2026
-**Build Result:** ✅ ISO produced
+**Build Result:**  ISO produced
 **Root Cause Found:** `shellprocess@format-check` was listed AFTER `mount` in the exec sequence:
 ```yaml
 exec:
   - partition      # creates partitions, stores UUIDs in global storage
   - mount          # reads UUIDs from global storage to mount partitions
-  - shellprocess@format-check  # ← RE-FORMATS partitions! New UUIDs!
+  - shellprocess@format-check  #  RE-FORMATS partitions! New UUIDs!
 ```
 The `format-check` script was re-running `mkfs` on the partitions AFTER Calamares stored the original UUIDs. The mount module then tried to mount by the old (stale) UUIDs and failed silently.
 **Fix Applied:** Removed `shellprocess@format-check` from the `exec` sequence entirely
-**Outcome:** ❌ Mount still failing — found another root cause (privileges)
+**Outcome:**  Mount still failing — found another root cause (privileges)
 
 ---
 
 ### Build 117 — Calamares Running Without Root Privileges
 **Date Range:** Apr 3, 2026
-**Build Result:** ✅ ISO produced
+**Build Result:**  ISO produced
 **Root Cause Found:** Calamares was launched by GNOME autostart as `liveuser` (non-root). The `mount()` syscall requires CAP_SYS_ADMIN. Even with polkit rules, the actual `mount()` call in Calamares C++ code fails without being root.
 **Fix Applied:** Changed Calamares autostart launcher to use `pkexec`:
 ```bash
@@ -224,13 +225,13 @@ calamares
 # AFTER:
 pkexec calamares
 ```
-**Outcome:** ✅ Mount NOW WORKS — partitions mounted — but ❌ GRUB not installed
+**Outcome:**  Mount NOW WORKS — partitions mounted — but  GRUB not installed
 
 ---
 
 ### Build 118 — GRUB Not Installing (Script Gets No Argument)
 **Date Range:** Apr 3–4, 2026
-**Build Result:** ✅ ISO produced
+**Build Result:**  ISO produced
 **Installer Symptom:** 
 ```
 Command /usr/lib/solvionyx/installer/unpack.sh finished with exit code 1.
@@ -239,18 +240,18 @@ ERROR: No target mount point passed as argument
 **Root Cause:** The two-item list format:
 ```yaml
 script:
-  - /usr/lib/solvionyx/installer/unpack.sh   # ← runs as command 1
-  - "@@ROOT@@"                                 # ← runs as command 2 (separate!)
+  - /usr/lib/solvionyx/installer/unpack.sh   #  runs as command 1
+  - "@@ROOT@@"                                 #  runs as command 2 (separate!)
 ```
 Each list item is a SEPARATE command in Calamares. The path gets run as a command by itself (`/tmp/calamares-root-xxx` as a command = fails), and the script gets no `$1`.
 
 **Confirmed Working (from mount check in VM):**
 ```
-✅ /dev/sda2 on /tmp/calamares-root-h_heylwr type ext4
-✅ /dev/sda1 on /tmp/calamares-root-h_heylwr/boot/efi type vfat
-✅ Files visible at /mnt/bin, /mnt/etc, /mnt/usr (from a previous test)
-❌ /boot/efi/EFI/BOOT/BOOTX64.EFI — MISSING
-❌ /boot/grub/grub.cfg — MISSING
+ /dev/sda2 on /tmp/calamares-root-h_heylwr type ext4
+ /dev/sda1 on /tmp/calamares-root-h_heylwr/boot/efi type vfat
+ Files visible at /mnt/bin, /mnt/etc, /mnt/usr (from a previous test)
+ /boot/efi/EFI/BOOT/BOOTX64.EFI — MISSING
+ /boot/grub/grub.cfg — MISSING
 ```
 **Fix Applied (Build 119):** Moved entire script logic inline into YAML using `command:` + `args:` format with `@@ROOT@@` substituted inside the YAML content:
 ```yaml
@@ -296,16 +297,16 @@ fi
 
 ### Build 119 — TESTED — FAILED (`command:` + `args:` unsupported in Calamares 3.2.x)
 **Date:** Apr 4–5, 2026
-**Build Result:** ✅ ISO produced (2.2 GB on Desktop as Build119.iso.xz)
+**Build Result:**  ISO produced (2.2 GB on Desktop as Build119.iso.xz)
 **Fix Applied:** Inline bash script in shellprocess YAML using `command:` + `args:` format with `@@ROOT@@` substituted directly in the script content
 
-**⚠️ RISK:** The `command:` + `args:` map format may NOT be supported in Calamares 3.2.x.
+** RISK:** The `command:` + `args:` map format may NOT be supported in Calamares 3.2.x.
 
 **Known behaviour for @@ROOT@@ passing in Calamares 3.2.x:**
-- ❌ `args:` key ignored completely
-- ❌ Two-item list `[script, "@@ROOT@@"]` — each item runs as a separate command
-- ❌ `@@ROOT@@` inside bash script body — never substituted
-- ✅ `@@ROOT@@` inline in a single YAML string value — IS substituted
+-  `args:` key ignored completely
+-  Two-item list `[script, "@@ROOT@@"]` — each item runs as a separate command
+-  `@@ROOT@@` inside bash script body — never substituted
+-  `@@ROOT@@` inline in a single YAML string value — IS substituted
 
 **Next approach if Build 119 fails (Build 120):**
 Auto-detect mount point from live mount table — no `@@ROOT@@` needed at all:
@@ -337,7 +338,7 @@ exec:
   - shellprocess@install-grub
   - umount
 ```
-> ✅ `shellprocess@format-check` removed (was breaking UUID tracking)
+>  `shellprocess@format-check` removed (was breaking UUID tracking)
 
 ### `branding/calamares/modules/shellprocess-unpack.conf`
 ```yaml
@@ -378,28 +379,28 @@ defaultFileSystemType: ext4
 
 ---
 
-## WHAT'S CONFIRMED WORKING ✅
+## WHAT'S CONFIRMED WORKING 
 
 | Component | Status | Confirmed In |
 |-----------|--------|--------------|
-| Partition creation (sda1 EFI, sda2 ext4) | ✅ Working | Build 107+ |
-| Calamares instances declared | ✅ Working | Build 108+ |
-| Calamares runs with root (pkexec) | ✅ Working | Build 117+ |
-| Mount module mounts partitions | ✅ Working | Build 117+ |
-| Files extracted to disk (unpack) | ✅ Confirmed | Build 118 VM test |
-| machineid.sh chroots into target | ✅ Fixed | Build 121 |
-| timezone.sh chroots into target | ✅ Fixed | Build 121 |
+| Partition creation (sda1 EFI, sda2 ext4) |  Working | Build 107+ |
+| Calamares instances declared |  Working | Build 108+ |
+| Calamares runs with root (pkexec) |  Working | Build 117+ |
+| Mount module mounts partitions |  Working | Build 117+ |
+| Files extracted to disk (unpack) |  Confirmed | Build 118 VM test |
+| machineid.sh chroots into target |  Fixed | Build 121 |
+| timezone.sh chroots into target |  Fixed | Build 121 |
 | GRUB `--force-extra-removable` (BOOTX64.EFI) | ⏳ Build 122 | Awaiting test |
-| System boots from disk | ❌ Not yet confirmed | — |
+| System boots from disk |  Not yet confirmed | — |
 
 ---
 
-## WHAT'S NOT YET FIXED ❌
+## WHAT'S NOT YET FIXED 
 
 | Issue | Risk Level | Next Action |
 |-------|-----------|-------------|
-| BOOTX64.EFI written to EFI partition | 🔴 HIGH | Test Build 122 |
-| System boots after clicking Done | 🔴 HIGH | Final test |
+| BOOTX64.EFI written to EFI partition |  HIGH | Test Build 122 |
+| System boots after clicking Done |  HIGH | Final test |
 
 ---
 
@@ -410,27 +411,27 @@ defaultFileSystemType: ext4
 After running the installer, open a terminal in the live session **before clicking Done**:
 ```bash
 # Confirm BOOTX64.EFI was created by --force-extra-removable
-ls /tmp/calamares-root-*/boot/efi/EFI/BOOT/BOOTX64.EFI && echo "✅ GRUB fallback OK" || echo "❌ MISSING"
+ls /tmp/calamares-root-*/boot/efi/EFI/BOOT/BOOTX64.EFI && echo " GRUB fallback OK" || echo " MISSING"
 
 # Confirm named entry also exists
-ls /tmp/calamares-root-*/boot/efi/EFI/Solvionyx/grubx64.efi && echo "✅ grubx64.efi OK" || echo "❌ MISSING"
+ls /tmp/calamares-root-*/boot/efi/EFI/Solvionyx/grubx64.efi && echo " grubx64.efi OK" || echo " MISSING"
 
 # Confirm grub.cfg was generated
-ls /tmp/calamares-root-*/boot/grub/grub.cfg && echo "✅ grub.cfg OK" || echo "❌ MISSING"
+ls /tmp/calamares-root-*/boot/grub/grub.cfg && echo " grub.cfg OK" || echo " MISSING"
 
 # If any check fails — read the log
 sudo cat /root/.cache/calamares/session.log | tail -80
 ```
 
-If all pass → click Done → shut down VM → **remove ISO** from VirtualBox storage → start VM → 🎉
+If all pass → click Done → shut down VM → **remove ISO** from VirtualBox storage → start VM.
 ```bash
 # In VM terminal — check if GRUB was installed
-ls /tmp/calamares-root-*/boot/efi/EFI/BOOT/BOOTX64.EFI && echo "✅ GRUB OK" || echo "❌ GRUB MISSING"
-ls /tmp/calamares-root-*/boot/grub/grub.cfg && echo "✅ grub.cfg OK" || echo "❌ grub.cfg MISSING"
+ls /tmp/calamares-root-*/boot/efi/EFI/BOOT/BOOTX64.EFI && echo " GRUB OK" || echo " GRUB MISSING"
+ls /tmp/calamares-root-*/boot/grub/grub.cfg && echo " grub.cfg OK" || echo " grub.cfg MISSING"
 
 # Check what went wrong if it failed
 cat ~/.cache/calamares/session.log | grep -A5 "ERROR\|Failed"
 ```
 
-If GRUB is present → Click Done → Remove ISO → Reboot → 🎉 Done!
+If GRUB is present → Click Done → Remove ISO → Reboot. Done!
 If GRUB is missing → Paste session.log output to diagnose Build 120

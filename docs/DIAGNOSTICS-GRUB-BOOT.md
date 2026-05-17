@@ -12,7 +12,7 @@ This guide will help us identify the root cause of the "No bootable option" erro
 1. In VirtualBox, select your VM
 2. Click **Settings** → **System** → **Motherboard**
 3. Verify these settings:
-   - ✅ **Enable EFI (special OSes only)** - MUST be checked
+   -  **Enable EFI (special OSes only)** - MUST be checked
    - Chipset: ICH9 or later
    - Boot Order: Optical first, then Hard Disk
    
@@ -33,7 +33,7 @@ When the Solvionyx ISO boots, we need to verify it's running in UEFI mode.
 2. Open Terminal (Ctrl+Alt+T)
 3. Run this command:
    ```bash
-   [ -d /sys/firmware/efi ] && echo "✅ UEFI Mode" || echo "❌ Legacy BIOS Mode"
+   [ -d /sys/firmware/efi ] && echo " UEFI Mode" || echo " Legacy BIOS Mode"
    ```
 
 4. Also check:
@@ -77,10 +77,10 @@ During installation, we need to see what the bootloader installer is actually do
 
 ### Trouble Signs:
 ```
-❌ [install-grub] ERROR: Not running in UEFI mode
-❌ [install-grub] WARNING: /boot/efi is NOT a mountpoint
-❌ [install-grub] WARNING: grubx64.efi not found
-❌ [install-grub] ERROR: Fallback bootloader missing
+ [install-grub] ERROR: Not running in UEFI mode
+ [install-grub] WARNING: /boot/efi is NOT a mountpoint
+ [install-grub] WARNING: grubx64.efi not found
+ [install-grub] ERROR: Fallback bootloader missing
 ```
 
 ---
@@ -108,17 +108,17 @@ After installation completes but **BEFORE clicking "Done"** or rebooting:
    
    # Check for GRUB files
    echo -e "\n=== GRUB Bootloader Check ==="
-   [ -f "$TARGET/boot/efi/EFI/Solvionyx/grubx64.efi" ] && echo "✅ grubx64.efi found" || echo "❌ grubx64.efi MISSING"
-   [ -f "$TARGET/boot/efi/EFI/BOOT/BOOTX64.EFI" ] && echo "✅ BOOTX64.EFI (fallback) found" || echo "❌ BOOTX64.EFI MISSING"
+   [ -f "$TARGET/boot/efi/EFI/Solvionyx/grubx64.efi" ] && echo " grubx64.efi found" || echo " grubx64.efi MISSING"
+   [ -f "$TARGET/boot/efi/EFI/BOOT/BOOTX64.EFI" ] && echo " BOOTX64.EFI (fallback) found" || echo " BOOTX64.EFI MISSING"
    
    # Check GRUB config
    echo -e "\n=== GRUB Config ==="
-   [ -f "$TARGET/boot/grub/grub.cfg" ] && echo "✅ grub.cfg exists" || echo "❌ grub.cfg MISSING"
+   [ -f "$TARGET/boot/grub/grub.cfg" ] && echo " grub.cfg exists" || echo " grub.cfg MISSING"
    
    # Save full logs
    echo -e "\n=== Saving Logs ==="
    sudo cp /var/log/calamares/session.log ~/calamares-install.log
-   echo "✅ Logs saved to ~/calamares-install.log"
+   echo " Logs saved to ~/calamares-install.log"
    ```
 
 4. Take screenshots of the output
