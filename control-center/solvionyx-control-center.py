@@ -3,9 +3,14 @@ import os
 import sys
 import subprocess
 import platform
-from PyQt5 import QtWidgets, uic
+from PyQt5 import QtCore, QtGui, QtWidgets, uic
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+
+LOGO_CANDIDATES = [
+    os.path.join(BASE, "ui", "icons", "logo.png"),
+    "/usr/share/pixmaps/solvionyx.png",
+]
 CAPS_DIR = "/usr/lib/solvionyx/desktop-capabilities.d"
 
 STORE_URL = "https://store.solviony.com"
@@ -105,6 +110,28 @@ def shutil_which(name):
         return False
 
 
+def _fit_logo_pixmap(pix, max_width, max_height):
+    if pix.isNull():
+        return pix
+    return pix.scaled(
+        max_width,
+        max_height,
+        QtCore.Qt.KeepAspectRatio,
+        QtCore.Qt.SmoothTransformation,
+    )
+
+
+def _load_brand_pixmap(max_width=320, max_height=64):
+    for path in LOGO_CANDIDATES:
+        if not os.path.isfile(path):
+            continue
+        pix = QtGui.QPixmap(path)
+        if pix.isNull():
+            continue
+        return _fit_logo_pixmap(pix, max_width, max_height)
+    return QtGui.QPixmap()
+
+
 class ControlCenter(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
@@ -114,6 +141,12 @@ class ControlCenter(QtWidgets.QMainWindow):
         if os.path.exists(qss):
             with open(qss, "r", encoding="utf-8") as f:
                 self.setStyleSheet(f.read())
+
+        if hasattr(self, "logoLabel"):
+            pix = _load_brand_pixmap()
+            if not pix.isNull():
+                self.logoLabel.setPixmap(pix)
+                self.logoLabel.setAlignment(QtCore.Qt.AlignCenter)
 
         self.caps = load_caps()
 

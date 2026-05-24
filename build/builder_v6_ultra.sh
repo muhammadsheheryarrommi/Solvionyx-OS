@@ -49,8 +49,42 @@ SOLVY_SRC="$REPO_ROOT/solvy"
 ###############################################################################
 # BRANDING CANONICAL ASSETS
 ###############################################################################
-SOLVIONYX_LOGO="$BRANDING_SRC/logo/solvionyx-logo.png"
-[ -f "$SOLVIONYX_LOGO" ] || fail "Missing canonical logo: $SOLVIONYX_LOGO"
+LOGO_DIR="$BRANDING_SRC/logo"
+sync_client_logos() {
+  [ -d "$LOGO_DIR" ] || return 0
+  if [ -f "$LOGO_DIR/Boot logo.png" ]; then
+    cp -f "$LOGO_DIR/Boot logo.png" "$LOGO_DIR/solvionyx-boot-logo.png" 2>/dev/null || true
+    mkdir -p "$BRANDING_SRC/plymouth/solvionyx" "$BRANDING_SRC/plymouth/solvionyx-aurora"
+    cp -f "$LOGO_DIR/Boot logo.png" "$BRANDING_SRC/plymouth/solvionyx/logo.png" 2>/dev/null || true
+    cp -f "$LOGO_DIR/Boot logo.png" "$BRANDING_SRC/plymouth/solvionyx-aurora/logo.png" 2>/dev/null || true
+  fi
+  [ -f "$LOGO_DIR/OS default logo dark mode.png" ] && \
+    cp -f "$LOGO_DIR/OS default logo dark mode.png" "$LOGO_DIR/solvionyx-logo.png" 2>/dev/null || true
+  [ -f "$LOGO_DIR/OS default logo light mode.png" ] && \
+    cp -f "$LOGO_DIR/OS default logo light mode.png" "$LOGO_DIR/solvionyx-logo-light.png" 2>/dev/null || true
+  [ -f "$LOGO_DIR/Installer logo.png" ] && \
+    cp -f "$LOGO_DIR/Installer logo.png" "$LOGO_DIR/solvionyx-installer-logo.png" 2>/dev/null || true
+  if [ -f "$LOGO_DIR/Installer logo.png" ]; then
+    mkdir -p "$BRANDING_SRC/calamares/branding/solvionyx"
+    cp -f "$LOGO_DIR/Installer logo.png" "$BRANDING_SRC/calamares/branding/solvionyx/logo.png" 2>/dev/null || true
+  fi
+  [ -f "$LOGO_DIR/Desktop icon.png" ] && \
+    cp -f "$LOGO_DIR/Desktop icon.png" "$LOGO_DIR/solvionyx-desktop-icon.png" 2>/dev/null || true
+}
+sync_client_logos
+
+SOLVIONYX_LOGO="$LOGO_DIR/solvionyx-logo.png"
+[ -f "$SOLVIONYX_LOGO" ] || SOLVIONYX_LOGO="$LOGO_DIR/OS default logo dark mode.png"
+[ -f "$SOLVIONYX_LOGO" ] || fail "Missing canonical logo: $LOGO_DIR/solvionyx-logo.png (or OS default logo dark mode.png)"
+
+SOLVIONYX_BOOT_LOGO="$LOGO_DIR/solvionyx-boot-logo.png"
+[ -f "$SOLVIONYX_BOOT_LOGO" ] || SOLVIONYX_BOOT_LOGO="$LOGO_DIR/Boot logo.png"
+
+SOLVIONYX_INSTALLER_LOGO="$LOGO_DIR/solvionyx-installer-logo.png"
+[ -f "$SOLVIONYX_INSTALLER_LOGO" ] || SOLVIONYX_INSTALLER_LOGO="$LOGO_DIR/Installer logo.png"
+
+SOLVIONYX_DESKTOP_ICON="$LOGO_DIR/solvionyx-desktop-icon.png"
+[ -f "$SOLVIONYX_DESKTOP_ICON" ] || SOLVIONYX_DESKTOP_ICON="$SOLVIONYX_LOGO"
 
 AURORA_WALL="$BRANDING_SRC/wallpapers/aurora-default.png"
 if [ ! -f "$AURORA_WALL" ]; then
@@ -621,7 +655,7 @@ fi
 log "✓ All critical packages and directories verified"
 
 ###############################################################################
-# OS IDENTITY (Solvionyx branding, but Debian base)
+# OS IDENTITY (Solvionyx — user-facing name and logos only)
 ###############################################################################
 log "Writing Solvionyx OS identity"
 chroot_sh <<'EOF'
@@ -634,7 +668,6 @@ cat > /usr/lib/os-release <<'EOL'
 NAME="Solvionyx OS"
 PRETTY_NAME="Solvionyx OS Aurora"
 ID=solvionyx
-ID_LIKE=debian
 VERSION="Aurora"
 VERSION_ID=aurora
 HOME_URL="https://solviony.com"
@@ -697,8 +730,16 @@ EOF
 log "Installing Solvionyx logo + wallpapers + GNOME overrides"
 sudo install -d "$CHROOT_DIR/usr/share/pixmaps"
 sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/usr/share/pixmaps/solvionyx.png"
+if [ -f "$LOGO_DIR/solvionyx-logo-light.png" ]; then
+  sudo install -m 0644 "$LOGO_DIR/solvionyx-logo-light.png" \
+    "$CHROOT_DIR/usr/share/pixmaps/solvionyx-light.png"
+fi
 sudo install -d "$CHROOT_DIR/usr/share/icons/hicolor/256x256/apps"
-sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/usr/share/icons/hicolor/256x256/apps/solvionyx.png"
+sudo install -d "$CHROOT_DIR/usr/share/icons/hicolor/48x48/apps"
+sudo install -d "$CHROOT_DIR/usr/share/icons/hicolor/128x128/apps"
+sudo install -m 0644 "$SOLVIONYX_DESKTOP_ICON" "$CHROOT_DIR/usr/share/icons/hicolor/256x256/apps/solvionyx.png"
+sudo install -m 0644 "$SOLVIONYX_DESKTOP_ICON" "$CHROOT_DIR/usr/share/icons/hicolor/128x128/apps/solvionyx.png"
+sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/usr/share/icons/hicolor/48x48/apps/solvionyx.png"
 
 sudo install -d "$CHROOT_DIR/usr/share/backgrounds/solvionyx"
 sudo cp -a "$BRANDING_SRC/wallpapers/." "$CHROOT_DIR/usr/share/backgrounds/solvionyx/" || true
@@ -882,6 +923,10 @@ log "✓ Fontconfig defaults written"
 ###############################################################################
 log "Configuring neofetch branding"
 sudo install -d "$CHROOT_DIR/etc/neofetch"
+if [ -f "$BRANDING_SRC/neofetch/solvionyx.txt" ]; then
+  sudo install -m 0644 "$BRANDING_SRC/neofetch/solvionyx.txt" \
+    "$CHROOT_DIR/etc/neofetch/solvionyx.txt"
+fi
 sudo tee "$CHROOT_DIR/etc/neofetch/config.conf" >/dev/null <<'NEOF'
 print_info() {
     info title
@@ -909,7 +954,7 @@ uptime_shorthand="on"
 memory_percent="on"
 package_managers="on"
 image_backend="ascii"
-ascii_distro="Solvionyx"
+ascii_file="/etc/neofetch/solvionyx.txt"
 colors=(4 6 1 8 8 6)
 bold="on"
 underline_enabled="on"
@@ -1059,17 +1104,19 @@ fi
 
 mkdir -p /etc/dconf/db/gdm.d
 
-cat > /etc/dconf/db/gdm.d/02-solvionyx-visuals <<EOL
+# NOTE: heredoc must allow $LOGO / $AURORA_BG to expand (do not wrap in single quotes).
+cat > /etc/dconf/db/gdm.d/02-solvionyx-visuals <<EOGDM
 [org/gnome/login-screen]
-logo='$LOGO'
+logo='file://${LOGO}'
+banner-message-enable=false
 disable-user-list=false
 
 [org/gnome/desktop/background]
-picture-uri='file://$AURORA_BG'
-picture-uri-dark='file://$AURORA_BG'
-primary-color='#081a33'
-secondary-color='#081a33'
-EOL
+picture-uri='file://${AURORA_BG}'
+picture-uri-dark='file://${AURORA_BG}'
+primary-color='#050b18'
+secondary-color='#050b18'
+EOGDM
 
 dconf update || true
 
@@ -1088,21 +1135,23 @@ cat > /etc/gnome-shell/solvionyx-gdm.css <<EOL
 #lockDialogGroup .login-dialog::before {
   content: "";
   display: block;
+  width: min(440px, 85vw);
+  max-width: 100%;
   height: 96px;
-  margin-bottom: 20px;
+  margin: 0 auto 20px auto;
   background-image: url("file://$LOGO");
   background-repeat: no-repeat;
-  background-position: center;
+  background-position: center center;
   background-size: contain;
 }
 EOL
 
 mkdir -p /etc/dconf/db/local.d
-cat > /etc/dconf/db/local.d/02-solvionyx-desktop <<EOL
+cat > /etc/dconf/db/local.d/02-solvionyx-desktop <<EOLOC
 [org/gnome/desktop/background]
-picture-uri='file://$AURORA_BG'
-picture-uri-dark='file://$AURORA_BG'
-EOL
+picture-uri='file://${AURORA_BG}'
+picture-uri-dark='file://${AURORA_BG}'
+EOLOC
 
 dconf update || true
 EOF
@@ -1122,29 +1171,30 @@ mkdir -p /etc/gnome-shell
 # takes precedence in GDM3 on Debian Bookworm.
 cat > /etc/gnome-shell/solvionyx-gdm.css <<'EOL'
 /* Solvionyx OS Aurora — GDM theme override */
-/* Replaces any desktop-base / Debian 12 theming */
+/* Palette: cyan #2dd4ff / purple #8b5cf6 (client Scroll Group 5) */
 
 #lockDialogGroup,
 .login-dialog,
 .unlock-dialog,
 .login-dialog-button-box,
 stage {
-  background-color: #081a33;
+  background-color: #050b18;
   background-image: none;
   background-size: cover;
 }
 .login-dialog {
-  border-radius: 16px;
+  border-radius: 20px;
   padding: 32px;
-  background-color: rgba(8, 26, 51, 0.95);
+  background-color: rgba(5, 11, 24, 0.92);
+  border: 1px solid rgba(45, 212, 255, 0.25);
 }
 .button,
 .login-dialog-button {
-  border-radius: 10px;
-  background-color: #0a2a5a;
+  border-radius: 12px;
+  background-color: #0d3d5c;
   color: #ffffff;
 }
-.button:hover { background-color: #103a78; }
+.button:hover { background-color: #155e8a; }
 .login-dialog-label,
 .login-dialog-prompt-label { color: #ffffff; }
 .user-icon {
@@ -1189,6 +1239,26 @@ sudo chmod +x "$CHROOT_DIR/usr/share/solvionyx/control-center/solvionyx-control-
 sudo install -d "$CHROOT_DIR/usr/share/applications"
 sudo install -m 0644 "$REPO_ROOT/control-center/solvionyx-control-center.desktop" \
   "$CHROOT_DIR/usr/share/applications/solvionyx-control-center.desktop" 2>/dev/null || true
+
+###############################################################################
+# KDE / XFCE login greeter branding (Phase 2 Foundation)
+###############################################################################
+if [ "$EDITION" = "kde" ] || [ "$EDITION" = "plasma" ]; then
+  log "Installing SDDM greeter branding (KDE)"
+  if [ -f "$BRANDING_SRC/sddm/solvionyx.conf" ]; then
+    sudo install -d "$CHROOT_DIR/etc/sddm.conf.d"
+    sudo install -m 0644 "$BRANDING_SRC/sddm/solvionyx.conf" \
+      "$CHROOT_DIR/etc/sddm.conf.d/solvionyx.conf"
+  fi
+fi
+if [ "$EDITION" = "xfce" ]; then
+  log "Installing LightDM GTK greeter branding (XFCE)"
+  if [ -f "$BRANDING_SRC/lightdm/lightdm-gtk-greeter.conf" ]; then
+    sudo install -d "$CHROOT_DIR/etc/lightdm"
+    sudo install -m 0644 "$BRANDING_SRC/lightdm/lightdm-gtk-greeter.conf" \
+      "$CHROOT_DIR/etc/lightdm/lightdm-gtk-greeter.conf"
+  fi
+fi
 
 # ===== PHASE 3 START — AI ASSISTANT & BACKGROUND SERVICE =====
 log "Installing Solvionyx AI Assistant (Solvy)"
@@ -1358,13 +1428,23 @@ log "Configuring Plymouth (Solvionyx OEM splash)"
 # Theme directory
 sudo install -d "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx"
 
-# Copy branding assets (best effort)
-sudo cp -a "$BRANDING_SRC/plymouth/." \
-  "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx/" 2>/dev/null || true
+# Install theme assets (flat layout under themes/solvionyx/)
+if [ -d "$BRANDING_SRC/plymouth/solvionyx" ]; then
+  sudo cp -a "$BRANDING_SRC/plymouth/solvionyx/." \
+    "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx/" 2>/dev/null || true
+fi
+if [ -f "$BRANDING_SRC/plymouth/solvionyx.script" ]; then
+  sudo install -m 0644 "$BRANDING_SRC/plymouth/solvionyx.script" \
+    "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx/solvionyx.script"
+elif [ -f "$BRANDING_SRC/plymouth/solvionyx/solvionyx.script" ]; then
+  sudo install -m 0644 "$BRANDING_SRC/plymouth/solvionyx/solvionyx.script" \
+    "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx/solvionyx.script"
+fi
+if [ -f "$SOLVIONYX_BOOT_LOGO" ]; then
+  sudo install -m 0644 "$SOLVIONYX_BOOT_LOGO" \
+    "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx/logo.png"
+fi
 
-###############################################################################
-# Ensure VALID Plymouth theme (failsafe)
-###############################################################################
 sudo tee "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx/solvionyx.plymouth" >/dev/null <<'EOF'
 [Plymouth Theme]
 Name=Solvionyx
@@ -1374,76 +1454,6 @@ ModuleName=script
 [script]
 ImageDir=/usr/share/plymouth/themes/solvionyx
 ScriptFile=/usr/share/plymouth/themes/solvionyx/solvionyx.script
-EOF
-
-sudo tee "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx/solvionyx.script" >/dev/null <<'EOF'
-# =====================================================
-# Solvionyx OS Plymouth Script (OEM-grade)
-# Live vs Installer aware progress messaging
-# =====================================================
-
-# Screen size
-screen_width = Window.GetWidth();
-screen_height = Window.GetHeight();
-
-# -----------------------------------------------------
-# Background
-# -----------------------------------------------------
-wallpaper = Image("background.png");
-bg = Sprite(wallpaper);
-bg.SetPosition(
-  (screen_width - wallpaper.GetWidth()) / 2,
-  (screen_height - wallpaper.GetHeight()) / 2
-);
-
-# -----------------------------------------------------
-# Spinner
-# -----------------------------------------------------
-spinner = Spinner();
-spinner.SetPosition(
-  screen_width / 2,
-  screen_height * 0.72
-);
-
-# -----------------------------------------------------
-# Detect installer mode (kernel cmdline)
-# -----------------------------------------------------
-cmdline = KernelCommandLine();
-is_installer = false;
-
-for (i = 0; i < cmdline.length; i++) {
-  if (cmdline[i] == "calamares") {
-    is_installer = true;
-  }
-}
-
-# -----------------------------------------------------
-# Status text
-# -----------------------------------------------------
-font = Font("Sans 16");
-status = Label("", font);
-
-if (is_installer) {
-  status.SetText("Preparing Solvionyx OS installer…");
-} else {
-  status.SetText("Loading Solvionyx OS…");
-}
-
-status.SetPosition(
-  (screen_width - status.GetWidth()) / 2,
-  screen_height * 0.82
-);
-
-# -----------------------------------------------------
-# Progress hook (keeps splash alive)
-# -----------------------------------------------------
-fun progress_callback(p) {
-  if (p > 0.90) {
-    status.SetText("Almost ready…");
-  }
-}
-
-Plymouth.SetUpdateStatusFunction(progress_callback);
 EOF
 
 ###############################################################################
@@ -1526,11 +1536,60 @@ sudo rm -rf "$CHROOT_DIR/usr/share/desktop-base" || true
 sudo rm -f "$CHROOT_DIR/var/lib/AccountsService/icons/liveuser" || true
 # Copy Solvionyx logo as the default GDM face icon fallback
 sudo install -d "$CHROOT_DIR/usr/share/pixmaps"
-sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/usr/share/pixmaps/debian-logo.png" 2>/dev/null || true
 sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/usr/share/pixmaps/gnome-logo-icon.png" 2>/dev/null || true
 # Set as GDM default user avatar
 sudo install -d "$CHROOT_DIR/var/lib/AccountsService/icons"
 sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/var/lib/AccountsService/icons/default" 2>/dev/null || true
+
+# Scrub remaining Debian-named logo files (Solvionyx replaces; do not ship debian-logo paths)
+chroot_sh <<'EOF'
+set -e
+find /usr/share/pixmaps -maxdepth 1 -type f \( -iname '*debian*' \) -delete 2>/dev/null || true
+find /usr/share/icons/hicolor -type f \( -iname '*debian*' \) -path '*/apps/*' -delete 2>/dev/null || true
+find /usr/share/icons/hicolor -type f \( -iname '*debian*' \) -path '*/emblems/*' -delete 2>/dev/null || true
+# Remove Debian vendor splash assets (GDM can show "debian 12" from here)
+if [ -d /usr/share/images/vendor-logos ]; then
+  find /usr/share/images/vendor-logos -type f \( -iname '*debian*' -o -iname '*swirl*' \) -delete 2>/dev/null || true
+fi
+# Best-effort purge desktop-base (optional meta-package; removes Debian greeter theme)
+DEBIAN_FRONTEND=noninteractive apt-get purge -y desktop-base 2>/dev/null || true
+rm -rf /usr/share/desktop-base 2>/dev/null || true
+# Remove Debian-branded Plymouth only (keep "details" — initramfs hook requires it)
+for t in debian debian-theme; do
+  rm -rf "/usr/share/plymouth/themes/${t}" 2>/dev/null || true
+done
+rm -f /usr/share/plymouth/themes/text/debian-logo.png 2>/dev/null || true
+if [ ! -d /usr/share/plymouth/themes/details ]; then
+  apt-get update -qq 2>/dev/null || true
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall plymouth-themes 2>/dev/null || true
+  rm -rf /usr/share/plymouth/themes/debian /usr/share/plymouth/themes/debian-theme 2>/dev/null || true
+fi
+if [ -f /etc/plymouth/plymouthd.conf ]; then
+  sed -i 's/^Theme=.*/Theme=solvionyx/' /etc/plymouth/plymouthd.conf
+fi
+update-alternatives --set default.plymouth \
+  /usr/share/plymouth/themes/solvionyx/solvionyx.plymouth 2>/dev/null || true
+EOF
+
+log "Refreshing initramfs after Plymouth/Debian branding lock-in"
+chroot_sh <<'EOF'
+set -e
+_run_initramfs() {
+  if [ -x /usr/sbin/update-initramfs.distrib ]; then
+    /usr/sbin/update-initramfs.distrib "$@"
+  elif [ -x /usr/sbin/update-initramfs ] && [ ! -L /usr/sbin/update-initramfs ]; then
+    /usr/sbin/update-initramfs "$@"
+  else
+    return 1
+  fi
+}
+for v in /boot/vmlinuz-*; do
+  [ -f "$v" ] || continue
+  kver="${v#/boot/vmlinuz-}"
+  rm -f "/boot/initrd.img-${kver}" 2>/dev/null || true
+  _run_initramfs -c -k "$kver" || _run_initramfs -u -k "$kver" || true
+done
+EOF
 
 ###############################################################################
 # VIRTUALBOX GRAPHICS — Load vboxvideo in both live session and installed system
@@ -1560,7 +1619,6 @@ chroot_sh <<'EOF'
 set -e
 mkdir -p /usr/share/pixmaps
 cp /usr/share/pixmaps/solvionyx.png /usr/share/pixmaps/distributor-logo.png || true
-cp /usr/share/pixmaps/solvionyx.png /usr/share/pixmaps/debian-logo.png || true
 
 mkdir -p /usr/share/gnome-control-center/pixmaps
 cp /usr/share/pixmaps/solvionyx.png \
@@ -1637,7 +1695,7 @@ fi
 
 # Copy additional module configurations from repository root
 log "Copying additional Calamares module configurations from repository root"
-for conf in partition.conf bootloader.conf keyboard.conf locale.conf \
+for conf in partition.conf bootloader.conf keyboard.conf locale.conf users.conf \
             unpackfs.conf welcome.conf finished.conf displaymanager.conf; do
   if [ -f "$REPO_ROOT/$conf" ]; then
     sudo cp "$REPO_ROOT/$conf" "$CHROOT_DIR/etc/calamares/modules/$conf"
@@ -1688,8 +1746,15 @@ fi
 # Ensure Calamares branding logo exists (best-effort)
 sudo install -d "$CHROOT_DIR/usr/share/calamares/branding/solvionyx"
 sudo install -d "$CHROOT_DIR/usr/share/calamares/branding/solvionyx/slideshow"
-if [ ! -f "$CHROOT_DIR/usr/share/calamares/branding/solvionyx/logo.png" ]; then
+if [ -f "$SOLVIONYX_INSTALLER_LOGO" ]; then
+  sudo install -m 0644 "$SOLVIONYX_INSTALLER_LOGO" \
+    "$CHROOT_DIR/usr/share/calamares/branding/solvionyx/logo.png" || true
+elif [ ! -f "$CHROOT_DIR/usr/share/calamares/branding/solvionyx/logo.png" ]; then
   sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/usr/share/calamares/branding/solvionyx/logo.png" || true
+fi
+if [ ! -f "$CHROOT_DIR/usr/share/calamares/branding/solvionyx/product.png" ]; then
+  sudo install -m 0644 "$SOLVIONYX_LOGO" \
+    "$CHROOT_DIR/usr/share/calamares/branding/solvionyx/product.png" 2>/dev/null || true
 fi
 
 # Only create fallback branding.desc if your repo didn't provide one
@@ -2652,6 +2717,50 @@ if [ -f "$CONF" ]; then
 fi
 systemctl enable unattended-upgrades >/dev/null 2>&1 || true
 systemctl enable power-profiles-daemon >/dev/null 2>&1 || true
+EOF
+
+###############################################################################
+# REFRESH LIVE ISO INITRD — Solvionyx Plymouth + live-boot (before apt clean / ISO copy)
+###############################################################################
+log "Rebuilding live-boot initrd with Solvionyx Plymouth (ISO boot splash)"
+chroot_sh <<'EOF'
+set -e
+dpkg -s live-boot >/dev/null 2>&1 || \
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    live-boot live-boot-initramfs-tools
+
+for t in debian debian-theme; do
+  rm -rf "/usr/share/plymouth/themes/${t}" 2>/dev/null || true
+done
+rm -f /usr/share/plymouth/themes/text/debian-logo.png 2>/dev/null || true
+if [ ! -d /usr/share/plymouth/themes/details ]; then
+  apt-get update -qq 2>/dev/null || true
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall plymouth-themes 2>/dev/null || true
+  rm -rf /usr/share/plymouth/themes/debian /usr/share/plymouth/themes/debian-theme 2>/dev/null || true
+fi
+
+if [ -f /etc/plymouth/plymouthd.conf ]; then
+  sed -i 's/^Theme=.*/Theme=solvionyx/' /etc/plymouth/plymouthd.conf
+fi
+update-alternatives --set default.plymouth \
+  /usr/share/plymouth/themes/solvionyx/solvionyx.plymouth 2>/dev/null || true
+
+_run_initramfs() {
+  if [ -x /usr/sbin/update-initramfs.distrib ]; then
+    /usr/sbin/update-initramfs.distrib "$@"
+  elif [ -x /usr/sbin/update-initramfs ] && [ ! -L /usr/sbin/update-initramfs ]; then
+    /usr/sbin/update-initramfs "$@"
+  else
+    return 1
+  fi
+}
+
+for v in /boot/vmlinuz-*; do
+  [ -f "$v" ] || continue
+  kver="${v#/boot/vmlinuz-}"
+  rm -f "/boot/initrd.img-${kver}" 2>/dev/null || true
+  _run_initramfs -c -k "$kver" || _run_initramfs -u -k "$kver" || true
+done
 EOF
 
 ###############################################################################

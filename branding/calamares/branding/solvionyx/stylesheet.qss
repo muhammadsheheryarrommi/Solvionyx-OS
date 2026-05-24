@@ -1,0 +1,56 @@
+/* Solvionyx Calamares — sidebar contrast (selected step must stay readable) */
+
+QListView,
+QListWidget {
+  background-color: #050b18;
+  color: #e8f4ff;
+  border: none;
+  outline: none;
+  padding: 4px;
+  font-size: 14px;
+}
+
+QListView::item,
+QListWidget::item {
+  color: #e8f4ff;
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+
+QListView::item:hover,
+QListWidget::item:hover {
+  background-color: #0d3d5c;
+  color: #ffffff;
+}
+
+QListView::item:selected,
+QListWidget::item:selected,
+QListView::item:selected:active,
+QListWidget::item:selected:active,
+QListView::item:selected:!active,
+QListWidget::item:selected:!active {
+  background-color: #155e8a;
+  color: #ffffff;
+}
+
+QListView::item:selected:!active,
+QListWidget::item:selected:!active {
+  background-color: #0d3d5c;
+  color: #ffffff;
+}
+
+/* Calamares side widget (varies by version) */
+#sidebarApp QListView::item:selected,
+#sidebarApp QListWidget::item:selected {
+  background-color: #155e8a;
+  color: #ffffff;
+}
+
+QLabel {
+  color: #e8f4ff;
+}
+
+QMainWindow,
+QWidget#centralwidget {
+  background-color: #f4f6fb;
+}

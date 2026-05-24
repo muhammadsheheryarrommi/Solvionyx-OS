@@ -2,9 +2,15 @@
 import os
 import sys
 import subprocess
-from PyQt5 import QtWidgets, uic
+from PyQt5 import QtCore, QtGui, QtWidgets, uic
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+
+LOGO_CANDIDATES = [
+    os.path.join(BASE, "ui", "icons", "logo-aurora.png"),
+    os.path.join(BASE, "ui", "icons", "logo.png"),
+    "/usr/share/pixmaps/solvionyx.png",
+]
 
 
 def _try_popen(cmd, silent=False):
@@ -50,6 +56,29 @@ def _load_capabilities():
     return caps
 
 
+def _fit_logo_pixmap(pix, max_width, max_height):
+    """Scale to fit inside max_width x max_height (wide installer wordmarks won't overflow)."""
+    if pix.isNull():
+        return pix
+    return pix.scaled(
+        max_width,
+        max_height,
+        QtCore.Qt.KeepAspectRatio,
+        QtCore.Qt.SmoothTransformation,
+    )
+
+
+def _load_brand_pixmap(max_width=400, max_height=96):
+    for path in LOGO_CANDIDATES:
+        if not os.path.isfile(path):
+            continue
+        pix = QtGui.QPixmap(path)
+        if pix.isNull():
+            continue
+        return _fit_logo_pixmap(pix, max_width, max_height)
+    return QtGui.QPixmap()
+
+
 class WelcomeApp(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
@@ -62,6 +91,12 @@ class WelcomeApp(QtWidgets.QMainWindow):
                 self.setStyleSheet(f.read())
 
         self.caps = _load_capabilities()
+
+        if hasattr(self, "logoLabel"):
+            pix = _load_brand_pixmap()
+            if not pix.isNull():
+                self.logoLabel.setPixmap(pix)
+                self.logoLabel.setAlignment(QtCore.Qt.AlignCenter)
 
         # Phase 3 copy polish (only if widgets exist)
         if hasattr(self, "titleLabel"):

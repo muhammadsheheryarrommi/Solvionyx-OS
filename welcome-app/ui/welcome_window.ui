@@ -15,9 +15,7 @@
     <!-- Top Logo -->
     <item>
      <widget class="QLabel" name="logoLabel">
-      <property name="pixmap">
-       <pixmap>icons/logo.png</pixmap>
-      </property>
+      <property name="text"><string/></property>
       <property name="alignment"><set>Qt::AlignCenter</set></property>
      </widget>
     </item>

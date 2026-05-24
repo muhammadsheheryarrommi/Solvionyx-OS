@@ -28,7 +28,9 @@
   "perf_b3": "Base limpia con capas opcionales",
 
   "sec_h2": "Seguridad Confiable",
-  "sec_p": "Basado en la estabilidad de Debian con componentes modernos.",
+  "sec_p": "Basado en una base estable y de nivel empresarial con componentes modernos.",
+  "sec_base_h": "Base",
+  "sec_base_v": "Solvionyx OS Aurora",
   "sec_b1": "Secure Boot con cadena firmada",
   "sec_b2": "Actualizaciones de seguridad automáticas (configurable)",
   "sec_b3": "Identidad del sistema y marca del proveedor",

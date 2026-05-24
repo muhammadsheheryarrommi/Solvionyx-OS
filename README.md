@@ -1,6 +1,6 @@
 # Solvionyx OS
 
-**Solvionyx OS** is a modern, performance‑oriented Linux distribution built on **Debian 12 (Bookworm)** and designed for creators, developers, power users, and system builders. It combines a clean desktop experience with advanced tooling, OEM workflows, Secure Boot support, and AI‑ready performance optimizations.
+**Solvionyx OS** is a modern, performance‑oriented Linux distribution built for creators, developers, power users, and system builders. It combines a clean desktop experience with advanced tooling, OEM workflows, Secure Boot support, and AI‑ready performance optimizations on a stable, long‑term package foundation.
 
 Solvionyx OS is developed under **Solviony Inc.** and serves as the foundation OS for the broader Solviony ecosystem.
 
@@ -27,7 +27,7 @@ Solvionyx OS is developed under **Solviony Inc.** and serves as the foundation O
 Solvionyx OS is designed to be:
 
 * **Fast** – tuned for modern hardware
-* **Stable** – Debian‑based LTS foundation
+* **Stable** – proven package foundation and predictable updates
 * **Secure** – Secure Boot & TPM‑ready
 * **Customizable** – GNOME, KDE, XFCE editions
 * **Installer‑ready** – Calamares graphical installer
@@ -43,7 +43,7 @@ It can be used as:
 
 ## 2. Key Features
 
-* Debian 12 (Bookworm) base
+* Stable LTS package foundation (Bookworm-era compatibility)
 * GNOME, KDE Plasma, and XFCE editions
 * Live ISO with auto‑login
 * Calamares graphical installer
@@ -212,7 +212,7 @@ You can help by:
 
 Before contributing:
 
-* Follow Debian packaging standards
+* Follow common Linux packaging practices for the base system
 * Test ISOs locally or in VM
 * Ensure CI builds pass
 

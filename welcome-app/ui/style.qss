@@ -1,20 +1,36 @@
+/* Solvionyx Aurora — Phase 2 Foundation */
 QMainWindow {
-    background-color: #0e1621;
+    background-color: #050b18;
 }
 
 QLabel {
-    color: #d9e1f2;
-    font-size: 18px;
+    color: #e8f4ff;
+    font-size: 16px;
+}
+
+QLabel#titleLabel {
+    font-size: 20px;
+    font-weight: bold;
+    color: #2dd4ff;
 }
 
 QPushButton {
-    background-color: #1f2a3c;
-    color: #d9e1f2;
-    border: 1px solid #3a4a63;
-    padding: 12px;
-    border-radius: 10px;
+    background-color: #0d3d5c;
+    color: #ffffff;
+    border: 1px solid rgba(45, 212, 255, 0.35);
+    padding: 12px 16px;
+    border-radius: 12px;
 }
 
 QPushButton:hover {
-    background-color: #2a3a54;
+    background-color: #155e8a;
+    border-color: #8b5cf6;
+}
+
+QGroupBox {
+    color: #c8d8f0;
+    border: 1px solid rgba(139, 92, 246, 0.35);
+    border-radius: 12px;
+    margin-top: 12px;
+    padding-top: 8px;
 }

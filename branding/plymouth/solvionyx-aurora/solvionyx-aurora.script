@@ -1,5 +1,5 @@
 wallpaper_image = Image("background.png");
-logo_image = Image("logo.png");
+logo_raw = Image("logo.png");
 
 screen_width = Window.GetWidth();
 screen_height = Window.GetHeight();
@@ -7,6 +7,21 @@ screen_height = Window.GetHeight();
 # Center the splash wallpaper
 sprite = Sprite(wallpaper_image);
 sprite.SetPosition(0, 0);
+
+# Scale logo to fit (wide wordmarks)
+lw = logo_raw.GetWidth();
+lh = logo_raw.GetHeight();
+maxW = screen_width * 0.52;
+maxH = screen_height * 0.30;
+scale = maxW / lw;
+tmp = maxH / lh;
+if (tmp < scale) {
+  scale = tmp;
+}
+if (scale > 1.0) {
+  scale = 1.0;
+}
+logo_image = logo_raw.Scale(lw * scale, lh * scale);
 
 # Center logo
 logo = Sprite(logo_image);

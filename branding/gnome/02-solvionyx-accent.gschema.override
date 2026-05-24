@@ -1,0 +1,7 @@
+# Solvionyx Aurora accent (from client Scroll Group 5 palette)
+
+[org.gnome.desktop.interface]
+accent-color='cyan'
+
+[org.gnome.desktop.wm.preferences]
+theme='Adwaita-dark'

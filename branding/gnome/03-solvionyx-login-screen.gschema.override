@@ -1,0 +1,5 @@
+# GDM / lock screen — hide default distribution banner text (e.g. "debian 12")
+# org.gnome.login-screen — Debian Bookworm / GNOME 43
+
+[org.gnome.login-screen]
+banner-message-enable=false

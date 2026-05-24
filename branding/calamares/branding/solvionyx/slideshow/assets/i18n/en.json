@@ -28,7 +28,9 @@
   "perf_b3": "Clean base system with optional layers",
 
   "sec_h2": "Security You Can Trust",
-  "sec_p": "Built on Debian stability with modern security components and best practices.",
+  "sec_p": "Built on a stable, enterprise-grade foundation with modern security components and best practices.",
+  "sec_base_h": "Base",
+  "sec_base_v": "Solvionyx OS Aurora",
   "sec_b1": "Secure Boot with signed boot chain",
   "sec_b2": "Unattended security updates (configurable)",
   "sec_b3": "Clear system identity and vendor branding",

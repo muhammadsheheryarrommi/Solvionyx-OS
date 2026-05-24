@@ -1,0 +1,33 @@
+---
+componentName: solvionyx
+
+welcomeStyle: side
+showReleaseNotes: false
+
+strings:
+  productName: "Solvionyx OS"
+  shortProductName: "Solvionyx OS"
+  version: "Aurora"
+  shortVersion: "Aurora"
+  versionedName: "Solvionyx OS Aurora"
+  shortVersionedName: "Solvionyx OS"
+  bootloaderEntryName: "Solvionyx OS"
+  productUrl: "https://solviony.com"
+  supportUrl: "https://solviony.com/support"
+  knownIssuesUrl: "https://github.com/solviony/Solvionyx-OS/issues"
+
+images:
+  productLogo: "logo.png"
+  productIcon: "product.png"
+
+stylesheet: "stylesheet.qss"
+
+style:
+  sidebarBackground: "#050b18"
+  sidebarText: "#e8f4ff"
+  sidebarTextSelect: "#ffffff"
+  sidebarBackgroundSelect: "#155e8a"
+  sidebarBackgroundHover: "#0d3d5c"
+
+slideshow: "show.qml"
+slideshowAPI: 2

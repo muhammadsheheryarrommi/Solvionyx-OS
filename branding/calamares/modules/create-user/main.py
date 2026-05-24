@@ -21,6 +21,21 @@ def pretty_name():
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
+def _password_from_globalstorage(gs):
+    """Read the installer password Calamares stores (key: password, obscured)."""
+    raw = gs.value("password") or gs.value("userPassword") or ""
+    if not raw:
+        return ""
+    try:
+        # Calamares stores an obscured string; utils.obscure() returns plaintext.
+        plain = libcalamares.utils.obscure(raw)
+        if plain:
+            return plain
+    except Exception:
+        pass
+    return str(raw)
+
+
 def _hash_password(password):
     """Hash password with SHA-512 using openssl (runs on live host, no chroot)."""
     r = subprocess.run(
@@ -109,8 +124,8 @@ def run():
     gs = libcalamares.globalstorage
 
     root      = gs.value("rootMountPoint")
-    username  = (gs.value("loginName") or gs.value("username") or "").strip()
-    password  = gs.value("userPassword") or ""
+    username  = (gs.value("username") or gs.value("loginName") or "").strip()
+    password  = _password_from_globalstorage(gs)
     full_name = (gs.value("fullname") or username or "Solvionyx User").strip()
 
     if not root:
@@ -119,6 +134,9 @@ def run():
     if not username:
         return ("No username provided",
                 "loginName / username not found in global storage.")
+    if not password:
+        return ("No password provided",
+                "Password not found in Calamares global storage (key: password).")
 
     libcalamares.utils.debug(f"[create-user] user={username!r}  root={root!r}")
 
@@ -156,8 +174,25 @@ def run():
         f"{username}:x:{uid}:{gid}:{full_name}:/home/{username}:/bin/bash")
 
     # ── 6. Write /etc/shadow entry ────────────────────────────────────────────
-    pw_hash = _hash_password(password) if password else "!"
+    pw_hash = _hash_password(password)
     _append_line(shadow_file, f"{username}:{pw_hash}:19000:0:99999:7:::")
+
+    # ── 6b. chpasswd in target (same method as manual passwd fix in live session)
+    try:
+        chroot_pw = subprocess.run(
+            ["chroot", root, "chpasswd"],
+            input=f"{username}:{password}\n",
+            capture_output=True, text=True, timeout=120,
+        )
+        if chroot_pw.returncode != 0:
+            libcalamares.utils.warning(
+                f"[create-user] chpasswd returned {chroot_pw.returncode}: "
+                f"{chroot_pw.stderr.strip()}"
+            )
+        else:
+            libcalamares.utils.debug("[create-user] chpasswd applied in target")
+    except Exception as e:
+        libcalamares.utils.warning(f"[create-user] chpasswd skipped: {e}")
 
     # ── 7. Create home dir from /etc/skel ─────────────────────────────────────
     home_path = os.path.join(root, "home", username)
