@@ -1,0 +1,52 @@
+#!/bin/bash
+# Blocks committing signing material or key-shaped files by mistake.
+#
+# This lives in .githooks/ (tracked, shared) rather than .git/hooks/ (local
+# only, never ships to a fresh clone) -- enable it once per clone with:
+#   git config core.hooksPath .githooks
+set -euo pipefail
+
+staged=$(git diff --cached --name-only --diff-filter=ACM)
+# Portable (-E, not -P/PCRE) so this also works with macOS's default BSD
+# grep, not just Linux's GNU grep.
+blocked_patterns='(^|/)(db\.key|db\.crt|db\.cer)[^/]*$|\.pem$|\.p12$|\.pfx$|\.env$'
+
+fail=0
+
+while IFS= read -r f; do
+  [ -z "$f" ] && continue
+  if [ "$f" = "secureboot/.gitkeep" ]; then
+    continue  # the one deliberate exception -- see .gitignore's comment
+  fi
+  if [[ "$f" == secureboot/* ]] || echo "$f" | grep -qE "$blocked_patterns"; then
+    echo "pre-commit: blocked -- '$f' matches a signing-material/secret pattern" >&2
+    fail=1
+  fi
+done <<< "$staged"
+
+# Belt and suspenders: catch a private key even if it's smuggled in under a
+# filename that doesn't match the patterns above. Built from concatenated
+# parts rather than spelled out literally, so this hook's own source text
+# (which necessarily mentions what it's looking for) can never match itself.
+key_word_1="BEGIN"
+key_word_2="PRIVATE"
+key_word_3="KEY"
+pem_header_pattern="^\+.*${key_word_1}.*${key_word_2} ${key_word_3}"
+
+while IFS= read -r f; do
+  [ -z "$f" ] && continue
+  if [ "$f" = ".githooks/pre-commit" ]; then
+    continue  # this file's own source, see comment above
+  fi
+  if git diff --cached -- "$f" 2>/dev/null | grep -qE "$pem_header_pattern"; then
+    echo "pre-commit: blocked -- '$f' introduces a line matching a PEM private-key header" >&2
+    fail=1
+  fi
+done <<< "$staged"
+
+if [ "$fail" -ne 0 ]; then
+  echo "" >&2
+  echo "Commit blocked. If this is a false positive, use git commit --no-verify" >&2
+  echo "and say so explicitly -- do not make this the default habit." >&2
+  exit 1
+fi

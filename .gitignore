@@ -1,11 +1,29 @@
 build/builder_v6_ultra_backup.sh
+*.bak.*
 
 solvionyx_build/
 *.bak
 *.p
 
 solviony-ai/ai.env
-build-output-build*.log
-build/build-output-*.log
 wget-log*
 PHASE3-VERIFICATION.md
+
+# Signing material -- never committed. The Secure Boot db key/cert are
+# injected into secureboot/ at build time from CI secrets (see
+# .github/workflows/); the directory itself is tracked via .gitkeep so the
+# builder has somewhere to write them, nothing else in it ever is.
+secureboot/*
+!secureboot/.gitkeep
+db.key*
+db.crt*
+db.cer
+*.pem
+*.p12
+*.pfx
+*.env
+
+# Build logs -- never committed, regardless of where they land.
+build*.log
+build-output*.log
+phase1-build.log
