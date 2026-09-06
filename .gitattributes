@@ -1,0 +1,11 @@
+# Shell scripts, systemd units, desktop entries, Python, and config files must
+# always be LF. CRLF turns a shebang into "#!/bin/bash\r", which fails with
+# "bad interpreter" the moment the chroot tries to execute it -- see
+# CLAUDE.md's "CRLF line endings" section for how widespread this was before
+# this file existed.
+*.sh text eol=lf
+*.service text eol=lf
+*.desktop text eol=lf
+*.py text eol=lf
+*.conf text eol=lf
+*.script text eol=lf
