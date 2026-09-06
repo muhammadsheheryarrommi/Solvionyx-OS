@@ -893,6 +893,47 @@ sudo install -d "$CHROOT_DIR/usr/share/applications"
 sudo install -m 0644 "$REPO_ROOT/control-center/solvionyx-control-center.desktop" \
   "$CHROOT_DIR/usr/share/applications/solvionyx-control-center.desktop" 2>/dev/null || true
 
+###############################################################################
+# SOLVY (legacy PyQt5 assistant) — canonical path /usr/share/solvionyx/solvy/
+###############################################################################
+# This was previously never installed at all (solvy.desktop pointed at
+# /usr/share/solvionyx/solvy/solvy.py, but nothing created that path -- see
+# CLAUDE.md's recon). onboarding/ and runtime/ are deliberately excluded
+# here: neither is referenced by anything in this script, and whether they
+# ship at all is a separate dead-code decision, not a path fix.
+log "Installing Solvy (legacy PyQt5 assistant)"
+SOLVY_SRC="$REPO_ROOT/solviony-ai/solvy"
+sudo install -d "$CHROOT_DIR/usr/share/solvionyx/solvy"
+sudo install -d "$CHROOT_DIR/usr/share/solvionyx/solvy/ui/icons"
+sudo install -d "$CHROOT_DIR/usr/share/solvionyx/solvy/voice"
+
+if [ -f "$SOLVY_SRC/solvy.py" ]; then
+  copy_unix_file "$SOLVY_SRC/solvy.py" \
+    "$CHROOT_DIR/usr/share/solvionyx/solvy/solvy.py" 755
+  copy_unix_file "$SOLVY_SRC/__init__.py" \
+    "$CHROOT_DIR/usr/share/solvionyx/solvy/__init__.py" 644
+  copy_unix_file "$SOLVY_SRC/solvy-config.json" \
+    "$CHROOT_DIR/usr/share/solvionyx/solvy/solvy-config.json" 644
+  for f in "$SOLVY_SRC"/ui/*.ui "$SOLVY_SRC"/ui/*.qss; do
+    [ -f "$f" ] && copy_unix_file "$f" \
+      "$CHROOT_DIR/usr/share/solvionyx/solvy/ui/$(basename "$f")" 644
+  done
+  for f in "$SOLVY_SRC"/ui/icons/*.svg; do
+    [ -f "$f" ] && copy_unix_file "$f" \
+      "$CHROOT_DIR/usr/share/solvionyx/solvy/ui/icons/$(basename "$f")" 644
+  done
+  for f in "$SOLVY_SRC"/voice/*.py; do
+    [ -f "$f" ] && copy_unix_file "$f" \
+      "$CHROOT_DIR/usr/share/solvionyx/solvy/voice/$(basename "$f")" 644
+  done
+  sudo install -d "$CHROOT_DIR/usr/share/applications"
+  copy_unix_file "$SOLVY_SRC/solvy.desktop" \
+    "$CHROOT_DIR/usr/share/applications/solvy.desktop" 644
+  log "✓ Solvy (legacy) installed to /usr/share/solvionyx/solvy/"
+else
+  log "✗ WARNING: solvy.py not found at $SOLVY_SRC"
+fi
+
 # ===== PHASE 3 START — AI ASSISTANT & BACKGROUND SERVICE =====
 log "Installing Solvionyx AI Assistant (Solvy)"
 
@@ -1007,14 +1048,14 @@ log "Phase 2 features: CLI tool, quick dialog, system tray, notifications"
 ###############################################################################
 log "Installing Solvionyx Welcome App"
 
-sudo install -d "$CHROOT_DIR/usr/share/solvionyx-welcome"
-sudo install -d "$CHROOT_DIR/usr/share/solvionyx-welcome/ui"
+sudo install -d "$CHROOT_DIR/usr/share/solvionyx/welcome-app"
+sudo install -d "$CHROOT_DIR/usr/share/solvionyx/welcome-app/ui"
 sudo install -d "$CHROOT_DIR/etc/xdg/autostart"
 
 # Main welcome script
 if [ -f "$WELCOME_SRC/solvionyx-welcome.py" ]; then
   copy_unix_file "$WELCOME_SRC/solvionyx-welcome.py" \
-    "$CHROOT_DIR/usr/share/solvionyx-welcome/solvionyx-welcome.py" 755
+    "$CHROOT_DIR/usr/share/solvionyx/welcome-app/solvionyx-welcome.py" 755
   log "✓ Welcome app installed"
 else
   log "✗ WARNING: solvionyx-welcome.py not found at $WELCOME_SRC"
@@ -1023,12 +1064,12 @@ fi
 # First-boot helper script
 if [ -f "$WELCOME_SRC/solvionyx-firstboot.sh" ]; then
   copy_unix_file "$WELCOME_SRC/solvionyx-firstboot.sh" \
-    "$CHROOT_DIR/usr/share/solvionyx-welcome/solvionyx-firstboot.sh" 755
+    "$CHROOT_DIR/usr/share/solvionyx/welcome-app/solvionyx-firstboot.sh" 755
 fi
 
 # UI assets
 if [ -d "$WELCOME_SRC/ui" ]; then
-  sudo cp -r "$WELCOME_SRC/ui/." "$CHROOT_DIR/usr/share/solvionyx-welcome/ui/" 2>/dev/null || true
+  sudo cp -r "$WELCOME_SRC/ui/." "$CHROOT_DIR/usr/share/solvionyx/welcome-app/ui/" 2>/dev/null || true
   log "✓ Welcome UI assets installed"
 fi
 
@@ -1043,7 +1084,7 @@ sudo tee "$CHROOT_DIR/etc/xdg/autostart/solvionyx-welcome.desktop" >/dev/null <<
 [Desktop Entry]
 Type=Application
 Name=Solvionyx Welcome
-Exec=/usr/bin/python3 /usr/share/solvionyx-welcome/solvionyx-welcome.py
+Exec=/usr/bin/python3 /usr/share/solvionyx/welcome-app/solvionyx-welcome.py
 Icon=solvionyx
 Comment=Welcome to Solvionyx OS
 X-GNOME-Autostart-enabled=true
