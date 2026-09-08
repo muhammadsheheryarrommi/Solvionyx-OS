@@ -1,6 +1,8 @@
 # BUILD-STATE.md — Solvionyx OS ISO build, halted 2026-09-08
 
 **Status: build STOPPED. Chroot must be DISCARDED and rebuilt. Nothing is mounted.**
+**Update 2026-09-08: the builder bug that caused this is fixed (§3). The chroot
+itself is still poisoned and must still be deleted before rebuilding.**
 
 This file is written for someone with zero prior context. Read it top to bottom
 before touching anything.
@@ -173,10 +175,12 @@ chroot would not be trustworthy as a release artifact.
   which **deletes the real binary outright**.
 - Line 483–484's `rm -f` + `--remove --rename` therefore has nothing to restore.
 
-Fix the restore path to be symmetric, and add a post-restore assertion that
-`/usr/sbin/update-initramfs` and `/sbin/depmod` are real files (not symlinks to
-`/bin/true`) plus an explicit `depmod -a` for every installed kernel, before the
-squashfs stage.
+**✅ FIXED 2026-09-08** — the restore path is now symmetric and self-healing
+(`restore_kernel_tool()`), `depmod -a` runs for every kernel before any
+initramfs is generated, and the build now hard-fails if either tool is still
+stubbed or if any kernel ends up without `modules.dep` / an initramfs. See the
+"Milestone 7" section of CLAUDE.md. This does **not** repair the existing
+chroot — it must still be deleted (step 3 below).
 
 ---
 
@@ -206,9 +210,10 @@ squashfs stage.
 
 Milestone 7 open items: Issue 3 (mmdebstrap/keyring) was fixed in HEAD and did
 *not* recur — the bootstrap succeeded this run. Issue 4 (OOBE autostart /
-first-boot-loop execution flow) is still untouched. The `update-initramfs`
-restore bug in §3 is a **new** M7 issue found during this teardown; it is not
-yet tracked in CLAUDE.md.
+first-boot-loop execution flow) is **still untouched — this is the main
+remaining M7 work.** The `update-initramfs` restore bug in §3 was a new M7
+issue found during this teardown; it is now fixed and tracked in CLAUDE.md as
+Issue 5.
 
 Also still outstanding (Hard Rule 1): the Secure Boot db key/cert must be
 freshly generated and injected from CI secrets. `secureboot/` holds only
@@ -243,10 +248,9 @@ Do **not** try to resume the halted build. In order:
 1. **Free host disk space on the Mac.** It is at 95% (49 GiB free). This is what
    killed the build. Target well over ~30 GiB free before rebuilding.
 
-2. **Fix the builder restore bug** described at the end of §3, in
-   `build/builder_v6_ultra.sh` (disable at 383–386, bare `--remove` at 475,
-   `rm -f *.disabled` at 307–308 and 396–397, restore at 483–487). Add the
-   post-restore assertion and an explicit `depmod -a` per installed kernel.
+2. ~~Fix the builder restore bug~~ — **done 2026-09-08**, see §3. No action
+   needed; the fix is committed. The build will now abort with a `FATAL` line
+   rather than silently producing an unbootable chroot.
 
 3. **Delete the poisoned chroot and its outputs:**
    ```bash

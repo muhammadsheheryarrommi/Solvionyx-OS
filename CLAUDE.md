@@ -301,7 +301,7 @@ Confirmed via `git grep` across `.py`/`.sh`/`.conf`/`.desktop`: zero references 
 | 4 | App Store + Labs | **All 4 tasks done, 2026-09-07 — see "Milestone 4" section below.** Task 3 built as a standalone companion app, not a real gnome-software plugin (see below for why). |
 | 5 | Update framework | **Built, 2026-09-07 — see "Milestone 5" section below.** |
 | 6 | Gaming Edition | **Built, 2026-09-07 — see "Milestone 6" section below.** Gated behind a `GAMING=1` build flag; base ISO unaffected. |
-| 7 | Bug fixes | Root causes for issues 1 and 4 identified above; issues 2 and 3 need reproduction in a live build, not yet done in this pass. |
+| 7 | Bug fixes | Issue 3 (mmdebstrap/keyring) fixed and confirmed non-recurring in the 2026-09-07 build. **Issue 5 (new, found 2026-09-08): the builder destroyed the real `update-initramfs` and never re-ran `depmod` — fixed, see "Milestone 7" section below.** Root causes for issues 1 and 4 identified above; issue 4 (OOBE autostart flow) still untouched. |
 
 ---
 
@@ -791,6 +791,54 @@ display and the Lima VM's virtualized GPU isn't representative of a real gaming
 target. The package list and sysctl value are verified against real bookworm/i386
 package indices and a real external citation, not assumed, but a real boot test still
 needs to happen before calling this milestone fully proven.
+
+---
+
+## Milestone 7 — Issue 5: builder shipped a stubbed `update-initramfs` (fixed 2026-09-08)
+
+Found while tearing down the halted 2026-09-07 ISO build. Full forensics are in
+`BUILD-STATE.md`; this is the summary and the fix.
+
+**Symptom.** The chroot reached the squashfs/EFI stage looking healthy, but
+`/usr/sbin/update-initramfs` was a live symlink to `/bin/true`, there was no
+`modules.dep` for either installed kernel, and `/initrd.img` dangled at a
+`-52` initramfs that was never generated. An ISO from that chroot would boot a
+kernel with no initrd and load no modules.
+
+**Why the obvious check missed it.** `dpkg-divert --list` inside the chroot came
+back completely clean — all five remaining diversions were normal package-owned
+ones (`live-tools`, `dictionaries-common`, `dash`, `firefox-esr`). The builder
+disables these tools *two* ways: a dpkg diversion **and** a `/bin/true` symlink.
+Only the diversion half was restored, and a symlink is invisible to
+`dpkg-divert --list`. **Do not use the diversion list alone to judge whether a
+chroot is mid-stage.**
+
+**Root cause.** `dpkg-divert --remove` *without* `--rename` drops the diversion
+record but leaves the real binary parked at `*.disabled`; the next line then
+`rm -f`'d that parked binary, deleting the only copy while the `/bin/true` stub
+stayed at the real path. The restore block later had nothing left to restore,
+and its `|| true` meant it failed silently. `depmod` was restored correctly by
+luck of ordering, but nothing ever re-ran `depmod -a`, so the module dependency
+files were never built.
+
+**Fix** (all in `build/builder_v6_ultra.sh`):
+
+1. The two "clear the conflicting diversion" sites now **preserve** the parked
+   binary (`mv` to `*.real-backup`) instead of deleting it.
+2. `restore_kernel_tool()` replaces the two ad-hoc restore stanzas. It restores
+   via `--remove --rename`, falls back to `*.real-backup`, falls back again to
+   `apt-get install --reinstall` of the owning package, and then **hard-fails
+   the build** if the tool is still missing or still resolves to `/bin/true`.
+3. `depmod -a` now runs for every installed kernel *before* any initramfs is
+   generated (`update-initramfs` cannot resolve module deps without it).
+4. A verification gate after initramfs generation fails the build unless every
+   installed kernel has both `modules.dep` and a matching `/boot/initrd.img-*`,
+   and `/initrd.img` resolves.
+5. Fixed `[ -f /boot/initrd.img-* ]`, which threw "too many arguments" with more
+   than one kernel installed and silently skipped the live-boot hook check.
+
+The failure mode was silent by construction, so points 2 and 4 are deliberately
+`exit 1` rather than warnings.
 
 ---
 

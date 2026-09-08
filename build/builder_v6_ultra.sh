@@ -392,9 +392,15 @@ echo "===== INSTALLING PACKAGES (this takes 15-30 minutes) ====="
 # Try to fix any broken packages first
 apt-get install -f -y || true
 
-# Remove diversion to avoid conflict with live-tools
+# Remove diversion to avoid conflict with live-tools.
+# The /bin/true stub deliberately stays in place for the package install, but
+# the parked real binary must NOT be deleted here -- the restore block below is
+# the only thing that can put it back. Deleting it is what shipped a chroot
+# whose /usr/sbin/update-initramfs was a live /bin/true symlink (BUILD-STATE.md).
 dpkg-divert --remove /usr/sbin/update-initramfs 2>/dev/null || true
-rm -f /usr/sbin/update-initramfs.disabled 2>/dev/null || true
+if [ -e /usr/sbin/update-initramfs.disabled ]; then
+  mv -f /usr/sbin/update-initramfs.disabled /usr/sbin/update-initramfs.real-backup
+fi
 
 # Main package installation with retries
 RETRIES=3
@@ -471,20 +477,52 @@ echo "Installing live-tools with conflict workaround..."
 if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends live-tools 2>&1 | tee /tmp/live-tools-install.log; then
   if grep -q "diversion.*clashes" /tmp/live-tools-install.log; then
     echo "Detected dpkg diversion conflict, applying workaround..."
-    # Remove conflicting diversion and retry
+    # Remove conflicting diversion and retry (preserving the real binary)
     dpkg-divert --remove /usr/sbin/update-initramfs 2>/dev/null || true
+    if [ -e /usr/sbin/update-initramfs.disabled ]; then
+      mv -f /usr/sbin/update-initramfs.disabled /usr/sbin/update-initramfs.real-backup
+    fi
     dpkg --configure -a
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends live-tools || echo "live-tools install failed, continuing without it..."
   fi
 fi
 echo "Skipping live-tools (broken package in Debian 12)"
 
-# Restore kernel tools
-rm -f /usr/sbin/update-initramfs
-dpkg-divert --remove --rename /usr/sbin/update-initramfs || true
+# Restore kernel tools.
+#
+# This has to be bulletproof. If either tool is left pointing at /bin/true,
+# every later initramfs and module-dependency step silently no-ops and the ISO
+# ships a kernel with no initrd and no modules.dep. That is exactly what the
+# 2026-09-07 build produced -- and dpkg-divert --list showed nothing wrong,
+# because the stub is a plain symlink, not a diversion. See BUILD-STATE.md.
+restore_kernel_tool() {
+  tool="\$1"; pkg="\$2"
 
-rm -f /sbin/depmod
-dpkg-divert --remove --rename /sbin/depmod || true
+  rm -f "\$tool"
+  dpkg-divert --remove --rename "\$tool" 2>/dev/null || true
+
+  # Fall back to the copy parked before the live-tools workaround ran.
+  if [ ! -e "\$tool" ] && [ -e "\${tool}.real-backup" ]; then
+    mv -f "\${tool}.real-backup" "\$tool"
+  fi
+
+  # Last resort: recover it from the owning package.
+  if [ ! -e "\$tool" ] || [ "\$(readlink -f "\$tool")" = /bin/true ]; then
+    echo "[BUILD] \$tool missing or stubbed; reinstalling \$pkg"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall "\$pkg" || true
+  fi
+
+  rm -f "\${tool}.real-backup"
+
+  if [ ! -e "\$tool" ] || [ "\$(readlink -f "\$tool")" = /bin/true ]; then
+    echo "[BUILD] FATAL: \$tool is still missing or stubbed to /bin/true"
+    exit 1
+  fi
+  echo "[BUILD] ✓ \$tool restored (-> \$(readlink -f "\$tool"))"
+}
+
+restore_kernel_tool /usr/sbin/update-initramfs initramfs-tools
+restore_kernel_tool /sbin/depmod kmod
 
 # CRITICAL: Reconfigure live-boot-initramfs-tools now that update-initramfs is enabled
 # This ensures the hooks are properly registered
@@ -507,6 +545,20 @@ if [ ! -f /usr/share/initramfs-tools/hooks/live ]; then
   apt-get install --reinstall -y live-boot-initramfs-tools || true
 fi
 
+# Rebuild module dependency data BEFORE generating any initramfs. depmod was
+# stubbed to /bin/true for the whole package install, so no modules.dep exists
+# yet -- and without it the kernel loads no modules at boot and
+# update-initramfs cannot resolve module dependencies.
+if ls /boot/vmlinuz-* >/dev/null 2>&1; then
+  for v in /boot/vmlinuz-*; do
+    kver="\${v#/boot/vmlinuz-}"
+    if [ -d "/lib/modules/\$kver" ]; then
+      echo "[BUILD] Running depmod for \$kver"
+      depmod -a "\$kver" || echo "[BUILD] WARNING: depmod failed for \$kver"
+    fi
+  done
+fi
+
 # Remove old initramfs to force fresh generation with live-boot hooks
 rm -f /boot/initrd.img-*
 if ls /boot/vmlinuz-* >/dev/null 2>&1; then
@@ -517,10 +569,36 @@ if ls /boot/vmlinuz-* >/dev/null 2>&1; then
   done
 fi
 
+# Every installed kernel must end up with modules.dep and a matching initramfs,
+# and /initrd.img must resolve. Fail loudly here rather than ship a dead ISO.
+if ! ls /boot/vmlinuz-* >/dev/null 2>&1; then
+  echo "[BUILD] FATAL: no kernel installed in the chroot"
+  exit 1
+fi
+for v in /boot/vmlinuz-*; do
+  kver="\${v#/boot/vmlinuz-}"
+  if [ -d "/lib/modules/\$kver" ] && [ ! -f "/lib/modules/\$kver/modules.dep" ]; then
+    echo "[BUILD] FATAL: /lib/modules/\$kver/modules.dep missing after depmod"
+    exit 1
+  fi
+  if [ ! -f "/boot/initrd.img-\$kver" ]; then
+    echo "[BUILD] FATAL: no initramfs generated for \$kver"
+    exit 1
+  fi
+done
+if [ -L /initrd.img ] && [ ! -e /initrd.img ]; then
+  echo "[BUILD] FATAL: /initrd.img is a dangling symlink (-> \$(readlink /initrd.img))"
+  exit 1
+fi
+echo "[BUILD] ✓ modules.dep + initramfs present for every installed kernel"
+
 # Verify live-boot hooks are present
-if [ -f /boot/initrd.img-* ]; then
-  echo "[BUILD] Verifying live-boot hooks in initramfs..."
-  unmkinitramfs /boot/initrd.img-* /tmp/initrd-check || true
+# NB: [ -f /boot/initrd.img-* ] silently fails with more than one kernel
+# installed ("too many arguments"), which skipped this check entirely.
+_initrd_check=\$(ls -1 /boot/initrd.img-* 2>/dev/null | head -1)
+if [ -n "\$_initrd_check" ]; then
+  echo "[BUILD] Verifying live-boot hooks in \$_initrd_check..."
+  unmkinitramfs "\$_initrd_check" /tmp/initrd-check || true
   if [ -d /tmp/initrd-check/main/scripts/live ] || [ -d /tmp/initrd-check/scripts/live ]; then
     echo "[BUILD] ✓ live-boot hooks confirmed in initramfs"
   else
