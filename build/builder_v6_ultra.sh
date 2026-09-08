@@ -956,10 +956,24 @@ EOF
 fi
 
 ###############################################################################
-# SOLVIONY STORE (hide GNOME Software launcher)
+# SOLVIONY STORE (Milestone 4, Task 4: rebrand GNOME Software consistently)
 ###############################################################################
 if [ "$EDITION" = "gnome" ]; then
-  log "Rebranding GNOME Software (hide original launcher)"
+  log "Rebranding GNOME Software as Solviony Store"
+  # Real gap found here: branding/store/solviony-store.desktop already
+  # existed in the repo (Name=Solviony Store, Exec=gnome-software) but was
+  # never installed anywhere -- the builder only ever hid the original
+  # launcher, leaving no visible way to open GNOME Software's actual
+  # install/search/update UI at all except Control Center's "Store" button,
+  # which just opens the marketing website, not the app itself.
+  if [ -f "$BRANDING_SRC/store/solviony-store.desktop" ]; then
+    sudo install -d "$CHROOT_DIR/usr/share/applications"
+    copy_unix_file "$BRANDING_SRC/store/solviony-store.desktop" \
+      "$CHROOT_DIR/usr/share/applications/solviony-store.desktop" 644
+    log "✓ Solviony Store launcher installed"
+  else
+    log "✗ WARNING: $BRANDING_SRC/store/solviony-store.desktop not found"
+  fi
   chroot_sh <<'EOF'
 set -e
 if [ -f /usr/share/applications/org.gnome.Software.desktop ]; then
@@ -969,6 +983,7 @@ if [ -f /usr/share/applications/org.gnome.Software.desktop ]; then
     printf '\nNoDisplay=true\n' >> /usr/share/applications/org.gnome.Software.desktop
   fi
 fi
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
 EOF
 fi
 
@@ -1044,6 +1059,56 @@ done
 # needs root.
 sudo chroot "$CHROOT_DIR" systemctl --global enable solvionyx-update-agent.timer 2>&1 || true
 log "✓ Update manager installed"
+
+###############################################################################
+# SOLVIONY STORE -- paid-app purchase helper (Milestone 4, Task 3)
+###############################################################################
+# GNOME Software has no plugin hook this build script can realistically
+# extend (a real GsPlugin is a compiled C shared object built against
+# gnome-software's own versioned ABI) -- see solviony-store/purchase.py's
+# own docstring. Standalone helper instead, triggered by a registered
+# solviony-store:// URI scheme from the Solviony Store website, not from
+# inside GNOME Software's own UI.
+log "Installing Solviony Store purchase helper"
+STORE_SRC="$REPO_ROOT/solviony-store"
+sudo install -d "$CHROOT_DIR/usr/lib/solvionyx/solviony-store"
+for f in "$STORE_SRC"/*.py; do
+  [ -f "$f" ] && copy_unix_file "$f" \
+    "$CHROOT_DIR/usr/lib/solvionyx/solviony-store/$(basename "$f")" 644
+done
+
+copy_unix_file "$REPO_ROOT/solviony-store-purchase" "$CHROOT_DIR/usr/bin/solviony-store-purchase" 755
+
+sudo install -d "$CHROOT_DIR/usr/share/applications"
+copy_unix_file "$STORE_SRC/solviony-store-purchase.desktop" \
+  "$CHROOT_DIR/usr/share/applications/solviony-store-purchase.desktop" 644
+
+# System-wide URI scheme association: `xdg-mime default` writes to the
+# CURRENT user's ~/.config/mimeapps.list, which doesn't exist or mean
+# anything meaningful inside the build chroot -- the actual system-wide
+# mechanism (same one used for e.g. the default https:// handler) is
+# /usr/share/applications/mimeapps.list's [Default Applications] section,
+# which xdg-open's resolution order checks even with no per-user override.
+sudo install -d "$CHROOT_DIR/usr/share/applications"
+if [ -f "$CHROOT_DIR/usr/share/applications/mimeapps.list" ]; then
+  sudo sed -i '/^x-scheme-handler\/solviony-store=/d' \
+    "$CHROOT_DIR/usr/share/applications/mimeapps.list" 2>/dev/null || true
+  if grep -q '^\[Default Applications\]' "$CHROOT_DIR/usr/share/applications/mimeapps.list" 2>/dev/null; then
+    sudo sed -i '/^\[Default Applications\]/a x-scheme-handler/solviony-store=solviony-store-purchase.desktop' \
+      "$CHROOT_DIR/usr/share/applications/mimeapps.list"
+  else
+    printf '\n[Default Applications]\nx-scheme-handler/solviony-store=solviony-store-purchase.desktop\n' | \
+      sudo tee -a "$CHROOT_DIR/usr/share/applications/mimeapps.list" >/dev/null
+  fi
+else
+  printf '[Default Applications]\nx-scheme-handler/solviony-store=solviony-store-purchase.desktop\n' | \
+    sudo tee "$CHROOT_DIR/usr/share/applications/mimeapps.list" >/dev/null
+fi
+
+chroot_sh <<'EOF'
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+EOF
+log "✓ Solviony Store purchase helper installed"
 
 ###############################################################################
 # Voice engines -- Milestone 3, Task 3 (NOT this pass; see CLAUDE.md).

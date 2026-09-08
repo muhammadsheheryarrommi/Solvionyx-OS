@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Thin executable wrapper -- installed to /usr/bin/solviony-store-purchase,
+imports from its installed location at /usr/lib/solvionyx/solviony-store/
+(see Milestone 4 Task 3's install paths). Mirrors the solviony-id and
+solvionyx-updates wrapper scripts."""
+import sys
+
+sys.path.insert(0, "/usr/lib/solvionyx/solviony-store")
+
+from purchase import main
+
+if __name__ == "__main__":
+    sys.exit(main())

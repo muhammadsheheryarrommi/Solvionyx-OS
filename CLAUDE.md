@@ -298,7 +298,7 @@ Confirmed via `git grep` across `.py`/`.sh`/`.conf`/`.desktop`: zero references 
 | 1 | Aurora UI reskin | **STEP 1 (design/AURORA-DESIGN.md) signed off; STEP 2 items c-g built, 2026-09-07 — see "Milestone 1" section below.** Plymouth (a), GRUB (b), Calamares branding (part of h) assessed as already matching the sampled palette closely, left as-is. |
 | 2 | Solviony ID + Cloud | **Built, 2026-09-07 — see "Milestone 2" section below.** The `solviony-id/` library the brief assumed already existed (with 16 passing tests) does not exist anywhere in this repo or any repo under Moonbridgesystems/solviony -- confirmed by direct search before writing anything, per this repo's own Prompt-0 discipline. Built from scratch against docs/integration-guide.md's verified API instead. |
 | 3 | Solvy AI upgrade | **Tasks 1, 2, 4 done, 2026-09-07 — see "Milestone 3" section below.** Task 3 (voice/wake-word) deliberately not started; it runs in a later build cycle per the brief's own ordering. |
-| 4 | App Store + Labs | **Tasks 1, 2 done, 2026-09-07 — see "Milestone 4" section below.** Task 1 verified all four documented `/api/labs/*` endpoints are live. Tasks 3, 4 (paid-app purchase flow, Store UI/rebrand) deliberately not started; they run in a later build cycle per the brief's own ordering. |
+| 4 | App Store + Labs | **All 4 tasks done, 2026-09-07 — see "Milestone 4" section below.** Task 3 built as a standalone companion app, not a real gnome-software plugin (see below for why). |
 | 5 | Update framework | **Built, 2026-09-07 — see "Milestone 5" section below.** |
 | 6 | Gaming Edition | **0%.** No Steam, OBS, Proton, or i386. |
 | 7 | Bug fixes | Root causes for issues 1 and 4 identified above; issues 2 and 3 need reproduction in a live build, not yet done in this pass. |
@@ -529,7 +529,7 @@ with no shell interpretation and no AI-response content anywhere near them.
 
 ---
 
-## Milestone 4 — App Store + Labs (Tasks 1, 2 built 2026-09-07; Tasks 3, 4 not started)
+## Milestone 4 — App Store + Labs (all 4 tasks built 2026-09-07)
 
 **Task 1, verify the backend exists — done, all four routes are live.** The brief's
 "last known state" (`php artisan route:list --path=labs` returning only web/session
@@ -551,8 +551,8 @@ Re-sent with a real `User-Agent` and `Accept: application/json` and it returned 
 same `401 Unauthenticated` JSON as the other protected endpoints. Not a defect to fix
 here; noted so a future check doesn't misread it as "route missing" again.
 
-Conclusion: no STOP condition. Safe to build Task 3's client against these endpoints in
-a later cycle exactly as documented in `docs/integration-guide.md`.
+Conclusion: no STOP condition. Safe to build Task 3's client against these endpoints
+exactly as documented in `docs/integration-guide.md`.
 
 **Task 2, AppStream feed — done.** `builder_v6_ultra.sh`'s existing GNOME-edition visual
 sync block (the one that already writes `/etc/dconf/db/local.d/02-solvionyx-desktop` and
@@ -563,12 +563,60 @@ one. This alone makes the one currently-published Labs app (`solviony-hub`) brow
 and installable in GNOME Software with zero custom client code -- confirmed the feed's
 `price_cents: 0` app has no purchase gate to worry about yet.
 
-**Task 3, paid apps — not started.** Needs a GNOME Software / `gnome-software` fork to
-add the entitlement-check-before-install flow; the brief itself notes Stripe isn't
-configured yet, so purchase would fail end-to-end even once built. Runs in a later
-build cycle per the brief's own ordering, alongside Milestones 1 and 5.
+**Task 3, paid apps — built, as a standalone companion app, not a gnome-software
+fork.** The brief's literal architecture ("custom install logic in a Software client
+fork") needs a real `GsPlugin` -- a compiled C shared object built against
+gnome-software's own versioned ABI via meson. That's out of reach for this codebase's
+actual toolchain (a bash build script with no C build infrastructure of any kind), and
+attempting a throwaway one would burn a lot of effort without a working result. Asked
+the user how to proceed rather than silently picking a smaller scope; they chose the
+companion-app path.
 
-**Task 4, UI and functionality — not started.** Same later-cycle grouping as Task 3.
+New `solviony-store/`:
+- **`labs_client.py`** -- stdlib-urllib HTTP client for the three authenticated
+  endpoints, mirroring `solviony_id/device_flow.py`'s exact style. Honest caveat, in the
+  module's own docstring: endpoint *existence* was verified live (Task 1, above), but
+  there's no test Solviony ID account with real entitlements available in this
+  environment, so the authenticated response *shapes*
+  (`entitled_app_ids`/`checkout_url`/`download_url`) are inferred from the brief's own
+  description and Stripe's standard Checkout response, not confirmed against a real
+  payload. Recheck before relying on this in anger. 8 unit tests, mocked urllib.
+- **`purchase.py`** -- the actual flow: entitlements check -> not entitled: `purchase`
+  and open the Stripe Checkout URL in a browser, or entitled: `download` and open that
+  URL. Auth via `solviony-id token`, reusing Milestone 2's existing sign-in dialog
+  (`solviony_id.qt_widgets.run_standalone_sign_in_dialog`) if not signed in, rather than
+  building a second auth UI. Every failure path (network, 401, and the brief's own
+  expected "Stripe isn't configured yet" case) shows one message box and returns --
+  verified for real with a headless (`QT_QPA_PLATFORM=offscreen`) run of all three
+  branches (declined sign-in, purchase failure, successful entitled download opening
+  the right URL), not just read for correctness.
+- **The actual trigger point is the Solviony Store *website*, not GNOME Software's own
+  UI** -- GNOME Software has no supported extension point for "this app costs money,
+  redirect somewhere else" without the plugin described above. `store.solviony.com`'s
+  own "Buy"/"Download" button for a paid app is meant to link to
+  `solviony-store://purchase/<app-id>`; a new `.desktop` file
+  (`solviony-store-purchase.desktop`, `MimeType=x-scheme-handler/solviony-store;`)
+  registers this repo's helper as that URI scheme's system-wide default handler via
+  `/usr/share/applications/mimeapps.list`'s `[Default Applications]` section --
+  confirmed working with a real `xdg-mime query default` test, not assumed (`xdg-mime
+  default` itself, which only writes a *per-user* `~/.config/mimeapps.list`, would not
+  have worked from inside the build chroot, which has no meaningful user/HOME at build
+  time -- caught before shipping a no-op).
+
+**Task 4, UI and functionality.** GNOME Software 43 already provides search, package
+installation (via PackageKit, already wired), and update checking (Milestone 5, above)
+out of the box -- "modern interface... faster loading... improved app pages" would need
+the same real fork Task 3's architecture question already ruled out, so this stays
+scoped to what's actually achievable: consistent rebranding. Real, previously-existing
+gap found and fixed: `branding/store/solviony-store.desktop` (`Name=Solviony Store`,
+`Exec=gnome-software`, `Icon=software-store`) already existed in the repo but was never
+installed anywhere -- the builder only ever set `NoDisplay=true` on GNOME Software's
+own launcher, which means there was no visible way to open GNOME Software's actual
+install/search/update UI at all before this fix (Control Center's "Store" button just
+opens the marketing website). Wired the existing asset in; confirmed `Icon=software-store`
+actually resolves by downloading the real bookworm `papirus-icon-theme` package and
+checking -- it's there at every standard size (and `gnome-software.svg` is itself a
+symlink to it), so no new icon asset was needed.
 
 ---
 

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Solviony Store Purchase Helper
+Comment=Handles paid Solviony Labs app purchases and downloads
+Exec=/usr/bin/solviony-store-purchase %u
+Icon=solvionyx
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/solviony-store;
