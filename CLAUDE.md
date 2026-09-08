@@ -296,12 +296,75 @@ Confirmed via `git grep` across `.py`/`.sh`/`.conf`/`.desktop`: zero references 
 | # | Scope | State |
 |---|---|---|
 | 1 | Aurora UI reskin | Plymouth/GRUB/Calamares/gschema present. No GDM theme, lock screen, GTK theme, or icon theme found. |
-| 2 | Solviony ID + Cloud | **0%.** No OAuth code anywhere in the tree. Fully greenfield. Public device-flow client only — see Hard Rule 3. |
+| 2 | Solviony ID + Cloud | **Built, 2026-09-07 — see "Milestone 2" section below.** The `solviony-id/` library the brief assumed already existed (with 16 passing tests) does not exist anywhere in this repo or any repo under Moonbridgesystems/solviony -- confirmed by direct search before writing anything, per this repo's own Prompt-0 discipline. Built from scratch against docs/integration-guide.md's verified API instead. |
 | 3 | Solvy AI upgrade | Exists in two forms: old PyQt5 (`solviony-ai/solvy/`, hardcoded replies, duplicated byte-for-byte in `tools/solvy/`) and new Phase 2/3 pieces (`solviony-ai/ai_*.py`, `solvy-*.py`, real LLM calls, correctly wired to `/opt/solvionyx-ai/`). Consolidate onto the latter. |
 | 4 | App Store + Labs | `gnome-software` installs; no AppStream dconf override, no packagekit backend for it to actually install anything with. |
 | 5 | Update framework | `unattended-upgrades`/`fwupd` present. No UI, notifications, or history found. |
 | 6 | Gaming Edition | **0%.** No Steam, OBS, Proton, or i386. |
 | 7 | Bug fixes | Root causes for issues 1 and 4 identified above; issues 2 and 3 need reproduction in a live build, not yet done in this pass. |
+
+---
+
+## Milestone 2 — Solviony ID (built 2026-09-07)
+
+**The auth library didn't exist.** The brief's Prompt for this milestone said "the
+auth library is already written and tested (solviony-id/, 16 passing tests)... do
+not rewrite it." No such directory exists anywhere in this repo, and a search across
+every repo under both the `Moonbridgesystems` and `solviony` GitHub orgs found nothing
+named `solviony-id` either. Confirmed with the user before writing anything (same
+STOP-and-verify discipline as Milestone 4's own "verify the backend exists first").
+Built fresh at `solviony_id/` against docs/integration-guide.md's verified API instead
+of the assumed pre-built one -- 35 tests (`solviony_id/tests/test_device_flow.py`,
+`python3 test_device_flow.py`), all passing against a mocked server, no real network
+calls.
+
+**Two real deviations from the brief, both confirmed with the user first:**
+- The brief said "GTK3" for the first-boot wizard page. The actual first-boot wizard
+  (generated inline in `builder_v6_ultra.sh` before this pass) is a **PyQt5** `QWizard`
+  with no "network setup" step either -- both assumptions in the brief didn't match
+  this codebase. A GTK3 widget can't embed cleanly into a `QWizard`. Built the sign-in
+  page as a native PyQt5 `QWizardPage` instead, positioned after account creation and
+  before the final "Ready to Apply" page (the closest real equivalent to "after network
+  setup, before finish").
+- While at it, extracted that wizard out of the inline heredoc into a tracked,
+  testable file: `oobe/solvionyx-oobe.py`. It was previously invisible to any diff
+  review. `build/builder_v6_ultra.sh` now installs it via `copy_unix_file` like
+  everything else instead of writing it with `tee`.
+
+**Layout:**
+```
+solviony_id/               -> /usr/lib/solvionyx/solviony_id/ (Task 1)
+  session.py                  Session: begin_login/complete_login/status/logout/refresh_if_needed
+  device_flow.py               low-level OAuth device-flow HTTP client (stdlib urllib, no requests dep)
+  keyring_store.py             token persistence via python3-secretstorage, never plaintext
+  qt_widgets.py                 SolvionyIDPage + _LoginWorker -- shared by the OOBE wizard AND
+                                Control Center's "Connect" button, so the sign-in flow exists once
+  cli.py / agent.py            `solviony-id` command backend / background refresh daemon
+  constants.py                  CLIENT_ID (public, no secret -- see Hard Rule 3) and every URL
+solviony-id                 -> /usr/bin/solviony-id (Task 1) -- thin wrapper around cli.py
+systemd/solviony-id-agent.service -> /usr/lib/systemd/user/ (Task 1) -- a USER unit (never
+                                runs as root by construction), enabled globally via
+                                `systemctl --global enable` since no prior per-user-unit
+                                pattern existed anywhere in this repo to follow instead
+oobe/solvionyx-oobe.py       -> /usr/bin/solvionyx-oobe (Task 2) -- extracted wizard + new page
+control-center/...           Account section: Connect / status / "Sign out on this device" (Task 3)
+```
+
+**Task 3's revocation question, answered from the integration guide itself** (no need
+to ask -- it's already documented there): **(b) no revoke endpoint exists.** The button
+is labeled "Sign out on this device" with an explanatory line, never "Disconnect
+account" -- both in Control Center and in `solviony-id logout`'s own CLI output.
+
+**Task 4 (auto-login detection): no new code needed.** `Session.status()` never makes
+a network call -- it only reads what `solviony-id-agent.service` (Task 1) has already
+kept fresh in the background. Any component that calls `status()` or
+`solviony-id status --json` at its own startup already gets "signed in, no prompt"
+for free; Control Center's own `refresh_account()` does exactly this every time it
+opens, and that's the pattern anything else should follow, not a new mechanism.
+
+**Not done:** Milestone 4's `/api/labs/*` JSON endpoints are still unverified against
+the real backend (see below) -- `solviony-id token` is ready for whatever consumes it
+once that's confirmed live.
 
 ---
 
