@@ -1,0 +1,6 @@
+[Unit]
+Description=Solvionyx OS update check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/lib/solvionyx/update-manager/solvionyx-update-agent.py

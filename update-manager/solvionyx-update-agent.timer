@@ -1,0 +1,14 @@
+[Unit]
+Description=Periodic Solvionyx OS update check
+
+[Timer]
+# Fires hourly as a floor; the script itself decides whether to actually
+# do anything based on the user's check-frequency preference (see
+# org.solvionyx.updates.gschema.xml) -- same pattern fwupd-refresh.timer
+# uses upstream.
+OnBootSec=10min
+OnUnitActiveSec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

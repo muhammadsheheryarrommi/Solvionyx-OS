@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+"""Thin executable wrapper -- installed to /usr/bin/solvionyx-updates,
+imports from its installed location at /usr/lib/solvionyx/update-manager/
+(see Milestone 5's install paths). Mirrors the solviony-id wrapper script."""
+import sys
+
+sys.path.insert(0, "/usr/lib/solvionyx/update-manager")
+
+from cli import main
+
+if __name__ == "__main__":
+    sys.exit(main())

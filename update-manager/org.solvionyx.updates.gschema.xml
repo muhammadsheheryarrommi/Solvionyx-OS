@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="solvionyx-os">
+  <enum id="org.solvionyx.updates.CheckFrequency">
+    <value value="0" nick="hourly"/>
+    <value value="1" nick="daily"/>
+    <value value="2" nick="weekly"/>
+    <value value="3" nick="never"/>
+  </enum>
+
+  <enum id="org.solvionyx.updates.MeteredBehavior">
+    <value value="0" nick="always"/>
+    <value value="1" nick="wifi-only"/>
+    <value value="2" nick="never"/>
+  </enum>
+
+  <schema id="org.solvionyx.updates" path="/org/solvionyx/updates/">
+    <key name="check-frequency" enum="org.solvionyx.updates.CheckFrequency">
+      <default>"daily"</default>
+      <summary>How often to check for updates</summary>
+    </key>
+    <key name="auto-download" type="b">
+      <default>true</default>
+      <summary>Download available updates automatically</summary>
+      <description>
+        Only downloads -- installing still requires either
+        auto-install-security or a manual trigger, matching GNOME Software's
+        own "download now, install on your terms" pattern.
+      </description>
+    </key>
+    <key name="auto-install-security" type="b">
+      <default>false</default>
+      <summary>Install security updates automatically once downloaded</summary>
+      <description>
+        Off by default: unattended-upgrades (already installed, see
+        CLAUDE.md) may already be configured to do this at the apt level.
+        Enabling this lets the update agent also trigger an install via
+        PackageKit -- the two are independent code paths hitting the same
+        apt lock, dpkg itself serializes them, so running both is safe but
+        redundant. Left as an explicit opt-in rather than defaulting on.
+      </description>
+    </key>
+    <key name="metered-behavior" enum="org.solvionyx.updates.MeteredBehavior">
+      <default>"wifi-only"</default>
+      <summary>Whether to download updates on a metered connection</summary>
+    </key>
+    <key name="last-check-time" type="d">
+      <default>0.0</default>
+      <summary>Unix timestamp of the last completed update check</summary>
+    </key>
+  </schema>
+</schemalist>

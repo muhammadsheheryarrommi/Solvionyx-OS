@@ -1014,6 +1014,38 @@ sudo chroot "$CHROOT_DIR" systemctl --global enable solviony-id-agent.service 2>
 log "✓ Solviony ID installed"
 
 ###############################################################################
+# UPDATE MANAGER -- PackageKit-based update checking (Milestone 5)
+###############################################################################
+log "Installing Solvionyx update manager"
+UPDATE_MANAGER_SRC="$REPO_ROOT/update-manager"
+sudo install -d "$CHROOT_DIR/usr/lib/solvionyx/update-manager"
+for f in "$UPDATE_MANAGER_SRC"/*.py; do
+  [ -f "$f" ] && copy_unix_file "$f" \
+    "$CHROOT_DIR/usr/lib/solvionyx/update-manager/$(basename "$f")" 644
+done
+sudo chmod 755 "$CHROOT_DIR/usr/lib/solvionyx/update-manager/solvionyx-update-agent.py" 2>/dev/null || true
+copy_unix_file "$REPO_ROOT/solvionyx-updates" "$CHROOT_DIR/usr/bin/solvionyx-updates" 755
+
+sudo install -d "$CHROOT_DIR/usr/share/glib-2.0/schemas"
+sudo cp "$UPDATE_MANAGER_SRC"/*.gschema.xml "$CHROOT_DIR/usr/share/glib-2.0/schemas/" 2>/dev/null || true
+chroot_sh <<'EOF'
+glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
+EOF
+
+sudo install -d "$CHROOT_DIR/usr/lib/systemd/user"
+for f in "$UPDATE_MANAGER_SRC"/*.service "$UPDATE_MANAGER_SRC"/*.timer; do
+  [ -f "$f" ] && copy_unix_file "$f" \
+    "$CHROOT_DIR/usr/lib/systemd/user/$(basename "$f")" 644
+done
+
+# Timer, not the bare service -- Type=oneshot service only ever runs when
+# the timer fires it. User unit, same reasoning as solviony-id-agent above:
+# PackageKit does its own polkit-based privilege escalation, this never
+# needs root.
+sudo chroot "$CHROOT_DIR" systemctl --global enable solvionyx-update-agent.timer 2>&1 || true
+log "✓ Update manager installed"
+
+###############################################################################
 # Voice engines -- Milestone 3, Task 3 (NOT this pass; see CLAUDE.md).
 ###############################################################################
 # recognize_google()-based, streams audio to Google by default -- left
@@ -1032,7 +1064,7 @@ done
 log "Installing Solvionyx AI Assistant (Solvy)"
 
 # Install Python dependencies (including notifications and app indicator)
-sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7 gir1.2-appindicator3-0.1 libnotify-bin 2>&1 || true"
+sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7 gir1.2-appindicator3-0.1 gir1.2-packagekitglib-1.0 libnotify-bin 2>&1 || true"
 
 # Create AI service directory
 sudo install -d "$CHROOT_DIR/opt/solvionyx-ai"

@@ -299,7 +299,7 @@ Confirmed via `git grep` across `.py`/`.sh`/`.conf`/`.desktop`: zero references 
 | 2 | Solviony ID + Cloud | **Built, 2026-09-07 — see "Milestone 2" section below.** The `solviony-id/` library the brief assumed already existed (with 16 passing tests) does not exist anywhere in this repo or any repo under Moonbridgesystems/solviony -- confirmed by direct search before writing anything, per this repo's own Prompt-0 discipline. Built from scratch against docs/integration-guide.md's verified API instead. |
 | 3 | Solvy AI upgrade | **Tasks 1, 2, 4 done, 2026-09-07 — see "Milestone 3" section below.** Task 3 (voice/wake-word) deliberately not started; it runs in a later build cycle per the brief's own ordering. |
 | 4 | App Store + Labs | **Tasks 1, 2 done, 2026-09-07 — see "Milestone 4" section below.** Task 1 verified all four documented `/api/labs/*` endpoints are live. Tasks 3, 4 (paid-app purchase flow, Store UI/rebrand) deliberately not started; they run in a later build cycle per the brief's own ordering. |
-| 5 | Update framework | `unattended-upgrades`/`fwupd` present. No UI, notifications, or history found. |
+| 5 | Update framework | **Built, 2026-09-07 — see "Milestone 5" section below.** |
 | 6 | Gaming Edition | **0%.** No Steam, OBS, Proton, or i386. |
 | 7 | Bug fixes | Root causes for issues 1 and 4 identified above; issues 2 and 3 need reproduction in a live build, not yet done in this pass. |
 
@@ -569,6 +569,72 @@ configured yet, so purchase would fail end-to-end even once built. Runs in a lat
 build cycle per the brief's own ordering, alongside Milestones 1 and 5.
 
 **Task 4, UI and functionality — not started.** Same later-cycle grouping as Task 3.
+
+---
+
+## Milestone 5 — System Update Framework (built 2026-09-07)
+
+New `update-manager/`, all real, tested code -- not scaffolding:
+
+- **`pk_updates.py`** -- PackageKit wrapper via `python3-gi`, per the brief's own
+  instruction ("do not write a second package manager"). Every method/enum/property
+  name was checked against the real `PackageKitGlib` 1.0 GI typelib by introspecting it
+  live (`dir()`, `list_properties()`), not assumed from general knowledge -- this
+  caught a real PyGObject marshaling quirk (a `progress_callback` paired with an empty
+  tuple `progress_user_data` must not declare a third `user_data` positional, or every
+  progress tick raises a `TypeError`) and confirmed `get_error_code()`/`get_exit_code()`
+  semantics, the `restart` property lives on `Pk.RequireRestart` as a GObject property
+  rather than a named getter, and more. `check_for_updates()` was run against the real
+  PackageKit daemon in the Lima VM before being trusted (found 33 real pending updates).
+  9 unit tests (`update-manager/tests/test_pk_updates.py`), covering the
+  results/error-handling logic with fakes, not the real async plumbing (that part was
+  verified by hand against the live daemon instead, documented above).
+- **`history_store.py`** -- SQLite at `/var/lib/solvionyx/update-history.db`, per the
+  brief. 4 unit tests, pure stdlib, run anywhere.
+- **`org.solvionyx.updates.gschema.xml`** -- check-frequency (enum), auto-download
+  (bool), auto-install-security (bool, off by default -- see the schema's own
+  description for why: unattended-upgrades may already handle this at the apt level,
+  and this key is an independent, redundant-but-safe opt-in, not a replacement),
+  metered-behavior (enum). Compiled and read back with `gsettings` against the real
+  schema in the Lima VM to confirm the defaults are correct, not just that it compiles.
+- **`solvionyx-update-agent.py`** + **`.timer`/`.service`** -- a `systemd --user` timer
+  (not a system unit -- PackageKit does its own polkit-based privilege escalation, this
+  never needs root, same reasoning as `solviony-id-agent`). Fires hourly, the script
+  itself decides whether to actually do anything based on the user's own
+  `check-frequency`, matching how `fwupd-refresh.timer` behaves upstream. Sends a
+  dismissible libnotify notification when updates are found, and a separate one with a
+  "Restart Now" action (no forced modal) if a security auto-install reports a required
+  restart -- both wrapped so a missing/not-yet-running notification daemon (a real
+  failure mode for a --user timer that can fire before a graphical session exists)
+  degrades to a journal line instead of crashing the whole run before the actual
+  download/install logic executes.
+- **Control Center "Updates" section** -- status line, Check Now / Install All buttons,
+  inline preferences bound to the new gsettings schema, last-3-updates history line.
+
+**Real bug found and fixed by testing, not assumed to work:** the first version of the
+Control Center integration called `pk_updates.check_for_updates()` directly from inside
+a `QThread`, mirroring `solviony_id/qt_widgets.py`'s `_LoginWorker` pattern. It hung
+forever, every time, confirmed by an isolated reproduction (a bare `QThread` doing
+nothing but that one call never returns, while the exact same call from a plain script
+thread returns in under a second). Root cause: PackageKitGlib's async completion
+dispatches onto whatever GLib main context was current when its D-Bus connection was
+established, which doesn't reliably line up with a plain QThread's own default context
+the way it does for a fresh process. Fixed by adding **`update-manager/cli.py`** (a
+`check`/`install` JSON CLI, installed as `/usr/bin/solvionyx-updates`) and having
+Control Center's worker thread shell out to it and parse JSON, instead of importing
+`pk_updates` directly -- the exact same shape as `solviony_id_status()` already uses
+elsewhere in this same file for `solviony-id status --json`, for what turned out to be
+the same underlying reason (keeping GLib-main-loop-owning code in its own process
+rather than sharing a GUI thread's threading model). Re-verified end-to-end afterward
+with a real headless (`QT_QPA_PLATFORM=offscreen`) instantiation of `ControlCenter` in
+the Lima VM: gsettings preferences load correctly, the async check genuinely completes,
+and the status label and Install button end up in the correct state.
+
+**Not done:** update-agent's notification/restart-prompt code is verified by reading
+and by confirming graceful degradation when no notification daemon is reachable, but
+not by watching a real notification actually appear on a real desktop -- no display in
+this environment. Package downgrade/rollback from update history isn't implemented;
+the brief only asked to show what/when/from-to, not to act on it.
 
 ---
 
