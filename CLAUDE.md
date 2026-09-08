@@ -298,7 +298,7 @@ Confirmed via `git grep` across `.py`/`.sh`/`.conf`/`.desktop`: zero references 
 | 1 | Aurora UI reskin | Plymouth/GRUB/Calamares/gschema present. No GDM theme, lock screen, GTK theme, or icon theme found. |
 | 2 | Solviony ID + Cloud | **Built, 2026-09-07 — see "Milestone 2" section below.** The `solviony-id/` library the brief assumed already existed (with 16 passing tests) does not exist anywhere in this repo or any repo under Moonbridgesystems/solviony -- confirmed by direct search before writing anything, per this repo's own Prompt-0 discipline. Built from scratch against docs/integration-guide.md's verified API instead. |
 | 3 | Solvy AI upgrade | **Tasks 1, 2, 4 done, 2026-09-07 — see "Milestone 3" section below.** Task 3 (voice/wake-word) deliberately not started; it runs in a later build cycle per the brief's own ordering. |
-| 4 | App Store + Labs | `gnome-software` installs; no AppStream dconf override, no packagekit backend for it to actually install anything with. |
+| 4 | App Store + Labs | **Tasks 1, 2 done, 2026-09-07 — see "Milestone 4" section below.** Task 1 verified all four documented `/api/labs/*` endpoints are live. Tasks 3, 4 (paid-app purchase flow, Store UI/rebrand) deliberately not started; they run in a later build cycle per the brief's own ordering. |
 | 5 | Update framework | `unattended-upgrades`/`fwupd` present. No UI, notifications, or history found. |
 | 6 | Gaming Edition | **0%.** No Steam, OBS, Proton, or i386. |
 | 7 | Bug fixes | Root causes for issues 1 and 4 identified above; issues 2 and 3 need reproduction in a live build, not yet done in this pass. |
@@ -362,9 +362,9 @@ kept fresh in the background. Any component that calls `status()` or
 for free; Control Center's own `refresh_account()` does exactly this every time it
 opens, and that's the pattern anything else should follow, not a new mechanism.
 
-**Not done:** Milestone 4's `/api/labs/*` JSON endpoints are still unverified against
-the real backend (see below) -- `solviony-id token` is ready for whatever consumes it
-once that's confirmed live.
+**Not done (as of this section):** Milestone 4's `/api/labs/*` JSON endpoints were still
+unverified against the real backend at the time this was written -- confirmed live in
+the "Milestone 4" section below. `solviony-id token` is ready for whatever consumes it.
 
 ---
 
@@ -445,6 +445,49 @@ with no shell interpretation and no AI-response content anywhere near them.
 
 ---
 
+## Milestone 4 — App Store + Labs (Tasks 1, 2 built 2026-09-07; Tasks 3, 4 not started)
+
+**Task 1, verify the backend exists — done, all four routes are live.** The brief's
+"last known state" (`php artisan route:list --path=labs` returning only web/session
+routes) is stale; the backend has since been deployed with the documented API. Tested
+directly with curl against the real `solviony.com`, 2026-09-07:
+
+| Endpoint | Result |
+|---|---|
+| `GET /api/labs/apps` | `200`, real JSON (one live app currently: `solviony-hub`, `price_cents: 0`) |
+| `GET /api/labs/user/entitlements` | `401 {"message":"Unauthenticated."}` — route exists, needs a token |
+| `POST /api/labs/apps/{id}/purchase` | `401` once sent with a normal `User-Agent`/`Accept: application/json` — route exists |
+| `GET /api/labs/apps/{id}/download` | `401 {"message":"Unauthenticated."}` — route exists, needs a token |
+| `GET /labs/appstream.xml` (Task 2's feed) | `200`, real AppStream XML, public, no auth |
+
+One false alarm worth recording: the bare `curl -X POST .../purchase` with no headers
+came back `403` with an Apache-branded error page, not Laravel's JSON error shape --
+that's a WAF/server-level trip on a header-less scripted request, not a missing route.
+Re-sent with a real `User-Agent` and `Accept: application/json` and it returned the
+same `401 Unauthenticated` JSON as the other protected endpoints. Not a defect to fix
+here; noted so a future check doesn't misread it as "route missing" again.
+
+Conclusion: no STOP condition. Safe to build Task 3's client against these endpoints in
+a later cycle exactly as documented in `docs/integration-guide.md`.
+
+**Task 2, AppStream feed — done.** `builder_v6_ultra.sh`'s existing GNOME-edition visual
+sync block (the one that already writes `/etc/dconf/db/local.d/02-solvionyx-desktop` and
+calls `dconf update`) now also writes `/etc/dconf/db/local.d/00-solviony-appstream` with
+`external-appstream-urls=['https://solviony.com/labs/appstream.xml']`, per the brief's
+exact spec. Reused the existing `dconf update || true` call rather than adding a second
+one. This alone makes the one currently-published Labs app (`solviony-hub`) browsable
+and installable in GNOME Software with zero custom client code -- confirmed the feed's
+`price_cents: 0` app has no purchase gate to worry about yet.
+
+**Task 3, paid apps — not started.** Needs a GNOME Software / `gnome-software` fork to
+add the entitlement-check-before-install flow; the brief itself notes Stripe isn't
+configured yet, so purchase would fail end-to-end even once built. Runs in a later
+build cycle per the brief's own ordering, alongside Milestones 1 and 5.
+
+**Task 4, UI and functionality — not started.** Same later-cycle grouping as Task 3.
+
+---
+
 ## Integration targets (Milestone 2 and 4)
 
 Full detail in `docs/integration-guide.md` (sanitized — client secret removed, see Hard
@@ -460,12 +503,12 @@ Rule 3). Summary:
   `platform: "solvionyx_os"`.
 - **Labs / App Store:** AppStream collection feed at
   `https://solviony.com/labs/appstream.xml`, public, no auth — confirmed genuinely
-  public per the integration guide. Wire into GNOME Software via a dconf override at
-  `/etc/dconf/db/local.d/00-solviony-appstream`. **The JSON API endpoints for
-  entitlements/purchase/download (`/api/labs/*`) have NOT been independently verified as
-  live in this pass** — the integration guide documents them but Milestone 4's own brief
-  says a prior `php artisan route:list --path=labs` check found only web/session routes.
-  Test each with curl before building client code against them.
+  public. Wired into GNOME Software via a dconf override at
+  `/etc/dconf/db/local.d/00-solviony-appstream` (built, Milestone 4 Task 2). **The JSON
+  API endpoints for entitlements/purchase/download (`/api/labs/*`) are now confirmed
+  live** — verified directly with curl against production, 2026-09-07, see "Milestone 4"
+  section above. All four return their expected authenticated/public shape; safe to
+  build Task 3's client against them.
 
 **Token storage:** OS keyring (libsecret / kernel keyring). Never a plaintext config
 file.

@@ -829,6 +829,13 @@ picture-uri='file://$AURORA_BG'
 picture-uri-dark='file://$AURORA_BG'
 EOL
 
+# Milestone 4, Task 2: register the public, unauthenticated Solviony Labs
+# AppStream feed so its apps show up in GNOME Software with no plugin.
+cat > /etc/dconf/db/local.d/00-solviony-appstream <<EOL
+[org/gnome/software]
+external-appstream-urls=['https://solviony.com/labs/appstream.xml']
+EOL
+
 dconf update || true
 EOF
 fi
