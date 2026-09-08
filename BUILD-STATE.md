@@ -145,11 +145,20 @@ as owners, so dpkg believes a real script is there. It is not.
    because `update-initramfs` was `/bin/true` at that moment.
 2. **`/initrd.img` is a dangling symlink** → `boot/initrd.img-6.1.0-52-amd64`,
    which does not exist. Confirmed: the path does not resolve.
-3. **No `modules.dep` for either kernel.** `/lib/modules/6.1.0-50-amd64/` and
-   `/lib/modules/6.1.0-52-amd64/` both exist but neither contains `modules.dep`,
-   because `depmod` was `/bin/true` while packages were installing and the
-   builder never re-ran `depmod -a` after restoring it. **Without `modules.dep`
-   the kernel loads no modules at boot.**
+3. ~~**No `modules.dep` for either kernel.**~~ **RETRACTED 2026-09-08 — not
+   reliably established, and probably false.** It rested on
+   `ls $CHROOT_DIR/lib/modules/*/modules.dep`, where `*` is expanded by the
+   *unprivileged* shell. That shell cannot traverse `/root` (mode 700), so the
+   glob never matched and `ls` reported "No such file" regardless of what was on
+   disk. With the glob expanded as root (`sudo sh -c "ls .../*/modules.dep"`) the
+   files list correctly. The original chroot has been deleted so this cannot be
+   re-tested; but an `-50` initramfs *was* generated at 23:19 and
+   `update-initramfs` needs `modules.dep` to do that, so it almost certainly
+   existed. **Points 1 and 2 are the established defects.**
+
+   Retained as a caution: `depmod` being stubbed during package installs is a
+   genuine risk to `modules.dep`, which is why the builder now runs `depmod -a`
+   per kernel and gates on the result.
 
 The staged ISO payload is internally consistent but ships the *older* kernel:
 `iso/live/vmlinuz` and `iso/live/initrd.img` are both byte-identical to the
@@ -233,6 +242,11 @@ process running), so it held no mounts either.
 Verified **on the Mac**: `mount | grep -c -i chroot` = **0**,
 `mount | grep -c -i solvionyx` = **0**, `hdiutil info` lists **no attached
 images** (the macOS equivalent of loop devices).
+
+(Caution: some `ls .../*/...` checks in this document expanded their glob as
+the unprivileged user and so could see nothing under `/root`. Findings that
+depended on one are marked. Findings from explicit paths, `sudo chroot`, or
+`sudo test` are unaffected.)
 
 Verified **inside the VM** (booted read-only for inspection, then stopped):
 `mount | grep -c /root/solvionyx-build` = **0**, `losetup -a` = **0 entries**.

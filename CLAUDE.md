@@ -800,10 +800,14 @@ Found while tearing down the halted 2026-09-07 ISO build. Full forensics are in
 `BUILD-STATE.md`; this is the summary and the fix.
 
 **Symptom.** The chroot reached the squashfs/EFI stage looking healthy, but
-`/usr/sbin/update-initramfs` was a live symlink to `/bin/true`, there was no
-`modules.dep` for either installed kernel, and `/initrd.img` dangled at a
-`-52` initramfs that was never generated. An ISO from that chroot would boot a
-kernel with no initrd and load no modules.
+`/usr/sbin/update-initramfs` was a live symlink to `/bin/true`, and `/initrd.img`
+dangled at a `-52` initramfs that was never generated. An ISO from that chroot
+would boot a kernel with no initrd.
+
+(A further claim that `modules.dep` was missing for both kernels was **retracted
+2026-09-08**: it came from `ls .../lib/modules/*/modules.dep`, whose glob was
+expanded by an unprivileged shell that cannot read `/root`, so it reported "No
+such file" regardless of the truth. Expand such globs under `sudo sh -c`.)
 
 **Why the obvious check missed it.** `dpkg-divert --list` inside the chroot came
 back completely clean — all five remaining diversions were normal package-owned
