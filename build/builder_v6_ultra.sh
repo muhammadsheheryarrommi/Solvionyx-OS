@@ -43,12 +43,18 @@ need_cmd() { command -v "$1" >/dev/null 2>&1; }
 # PARAMETERS
 ###############################################################################
 EDITION="${1:-gnome}"                # gnome | xfce | kde/plasma
+GAMING="${2:-0}"                     # 0 | 1 -- Milestone 6, gates ALL gaming
+                                      # packages so the base ISO doesn't grow;
+                                      # same positional-arg + string-compare
+                                      # mechanism as EDITION above, not a new one.
 BASE_FLAVOR="${BASE_FLAVOR:-debian}" # debian | ubuntu (future-ready)
 DEBIAN_SUITE="${DEBIAN_SUITE:-bookworm}"
 DEBIAN_MIRROR="${DEBIAN_MIRROR:-http://deb.debian.org/debian}"
 
 DATE="$(date +%Y.%m.%d)"
-ISO_NAME="Solvionyx-Aurora-${EDITION}-${DATE}"
+EDITION_LABEL="$EDITION"
+[ "$GAMING" = "1" ] && EDITION_LABEL="${EDITION}-gaming"
+ISO_NAME="Solvionyx-Aurora-${EDITION_LABEL}-${DATE}"
 SIGNED_NAME="secureboot-${ISO_NAME}.iso"
 
 ###############################################################################
@@ -1183,6 +1189,91 @@ copy_unix_file "$REPO_ROOT/solviony-ai/solvy/voice/solvy-voice-agent.service" \
   "$CHROOT_DIR/usr/lib/systemd/user/solvy-voice-agent.service" 644
 sudo chroot "$CHROOT_DIR" systemctl --global enable solvy-voice-agent.service 2>&1 || true
 log "✓ Solvy voice agent service enabled"
+
+###############################################################################
+# GAMING EDITION (Milestone 6) -- gated behind GAMING=1, base ISO unaffected
+###############################################################################
+if [ "$GAMING" = "1" ]; then
+  log "Gaming Edition: enabling i386 and installing gaming packages"
+
+  # Steam requires i386 -- checked, this was genuinely missing before.
+  sudo chroot "$CHROOT_DIR" dpkg --add-architecture i386
+  sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get update" \
+    || fail "apt-get update failed after enabling i386"
+
+  # main contrib non-free non-free-firmware are already all enabled in
+  # sources.list (set earlier in this script) -- steam-installer (contrib)
+  # needs no sources.list change, confirmed before writing this block.
+  sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    steam-installer \
+    obs-studio \
+    gamemode \
+    mangohud \
+    mesa-vulkan-drivers:i386 libgl1-mesa-dri:i386 \
+    2>&1" || fail "Gaming Edition package install failed"
+
+  # NVIDIA: deliberately NOT baked into the image. nvidia-kernel-dkms
+  # compiles kernel modules against the *running* kernel at install time --
+  # that doesn't work cleanly inside an offline chroot build for a live
+  # ISO (there is no "running kernel" until the ISO actually boots).
+  # Discussed with the user; documented as a one-time post-boot step
+  # instead of fighting DKMS-in-chroot-build. AMD/Intel already work via
+  # the Mesa packages above (mesa-vulkan-drivers, already in the base
+  # package list) plus their :i386 counterparts just installed.
+  sudo install -d "$CHROOT_DIR/usr/share/doc/solvionyx-gaming"
+  sudo tee "$CHROOT_DIR/usr/share/doc/solvionyx-gaming/README" >/dev/null <<'EOF'
+Solvionyx OS Gaming Edition
+===========================
+
+Steam Play (Proton)
+--------------------
+Proton ships through Steam itself, not as a separate OS package. To play
+Windows-only titles: open Steam -> Settings -> Compatibility -> enable
+"Enable Steam Play for all other titles", pick a Proton version, done.
+
+NVIDIA graphics
+---------------
+This image ships Mesa only (works out of the box for AMD/Intel). NVIDIA's
+driver is proprietary and its kernel modules (DKMS) must be built against
+the kernel actually running on your machine -- that can't be done reliably
+inside this ISO's offline build, only after you've booted into a real,
+running system. One-time step after first boot on NVIDIA hardware:
+
+    sudo apt install nvidia-driver
+    sudo reboot
+
+Performance tools
+------------------
+- gamemode: launch a game via `gamemoderun %command%` (Steam: right-click a
+  game -> Properties -> Launch Options) to get gamemode's dynamic CPU
+  governor / I/O priority / GPU performance-level tuning, automatically
+  reverted when the game exits. No permanent system-wide tweaks are made --
+  gamemode only acts while a game is actually running, which is why this
+  image ships gamemode itself rather than a static sysctl file.
+- MangoHud: in-game FPS/frametime/temperature overlay. Enable per-game via
+  `mangohud %command%` in Steam's launch options, or system-wide by setting
+  MANGOHUD=1 in your environment.
+EOF
+  log "✓ Gaming Edition README installed at /usr/share/doc/solvionyx-gaming/README"
+
+  # The one static kernel tweak in this image, and it is cited, not copied
+  # from a forum: vm.max_map_count=2147483642 is the exact value Valve
+  # ships by default on SteamOS/Steam Deck, needed by some memory-mapping-
+  # heavy game engines (id Tech titles, some Unreal Engine games) to avoid
+  # crashing. No other sysctl values are added -- "anything you cannot
+  # justify, leave out" per the brief.
+  sudo install -d "$CHROOT_DIR/etc/sysctl.d"
+  sudo tee "$CHROOT_DIR/etc/sysctl.d/80-solvionyx-gaming.conf" >/dev/null <<'EOF'
+# Matches SteamOS/Steam Deck's own default -- required by some memory-
+# mapping-heavy game engines (id Tech, some Unreal Engine titles) to avoid
+# crashing. Not a general-purpose tweak; this is the one value with a real,
+# citable justification.
+vm.max_map_count=2147483642
+EOF
+  log "✓ Gaming Edition sysctl tweak installed (vm.max_map_count, matches SteamOS default)"
+
+  log "✓ Gaming Edition packages installed: steam-installer, obs-studio, gamemode, mangohud, i386 Mesa"
+fi
 
 # ===== PHASE 3 START — AI ASSISTANT & BACKGROUND SERVICE =====
 log "Installing Solvionyx AI Assistant (Solvy)"

@@ -300,7 +300,7 @@ Confirmed via `git grep` across `.py`/`.sh`/`.conf`/`.desktop`: zero references 
 | 3 | Solvy AI upgrade | **All 4 tasks done, 2026-09-07 — see "Milestone 3" section below.** Task 3 (voice) ships local wake-word/STT via a dedicated pip venv, first non-apt Python dependency in this repo. |
 | 4 | App Store + Labs | **All 4 tasks done, 2026-09-07 — see "Milestone 4" section below.** Task 3 built as a standalone companion app, not a real gnome-software plugin (see below for why). |
 | 5 | Update framework | **Built, 2026-09-07 — see "Milestone 5" section below.** |
-| 6 | Gaming Edition | **0%.** No Steam, OBS, Proton, or i386. |
+| 6 | Gaming Edition | **Built, 2026-09-07 — see "Milestone 6" section below.** Gated behind a `GAMING=1` build flag; base ISO unaffected. |
 | 7 | Bug fixes | Root causes for issues 1 and 4 identified above; issues 2 and 3 need reproduction in a live build, not yet done in this pass. |
 
 ---
@@ -738,6 +738,59 @@ and by confirming graceful degradation when no notification daemon is reachable,
 not by watching a real notification actually appear on a real desktop -- no display in
 this environment. Package downgrade/rollback from update history isn't implemented;
 the brief only asked to show what/when/from-to, not to act on it.
+
+---
+
+## Milestone 6 — Gaming Edition (built 2026-09-07)
+
+Gated behind `GAMING=1`, a new second positional argument to `builder_v6_ultra.sh`
+(`./builder_v6_ultra.sh gnome 1`), following the exact same mechanism `EDITION` already
+uses -- positional arg with a default, gated with plain string-comparison `if` blocks --
+per the brief's explicit "do not invent a new mechanism" instruction. Defaults to `0`;
+every existing CI invocation (`release_iso.yml`, `build_all_editions.yml`) only ever
+passes one positional arg today, so this is fully backward compatible -- the base ISO
+is byte-for-byte unaffected unless a caller explicitly opts in.
+
+When `GAMING=1`:
+- `dpkg --add-architecture i386` + `apt-get update` inside the chroot, then
+  `steam-installer` (contrib, confirmed packaged in bookworm), `obs-studio`, `gamemode`,
+  `mangohud`, and the i386 counterparts of the Mesa packages already in the base list
+  (`mesa-vulkan-drivers:i386`, `libgl1-mesa-dri:i386`). `sources.list` already enables
+  `main contrib non-free non-free-firmware` (set earlier in the script, for
+  `firmware-linux-nonfree`) -- confirmed before writing this block that no sources.list
+  change was needed for `steam-installer`'s `contrib` section.
+- **NVIDIA: deliberately not baked into the image** -- discussed with the user first.
+  `nvidia-kernel-dkms` compiles kernel modules against the kernel that's actually
+  running at install time, which doesn't work inside an offline chroot build (there is
+  no "running kernel" until the ISO boots). Documented as a one-time post-boot
+  `sudo apt install nvidia-driver && sudo reboot` in a new
+  `/usr/share/doc/solvionyx-gaming/README` instead of fighting DKMS-in-chroot-build.
+  AMD/Intel already work via the Mesa packages, no driver step needed.
+- **One sysctl tweak, with a real citation, not a grab-bag:** `vm.max_map_count =
+  2147483642`. Verified via web search before writing this, not from memory: this is
+  the exact value SteamOS/Steam Deck ships by default, adopted by Fedora, Arch, and
+  Ubuntu specifically to let memory-mapping-heavy game engines (id Tech titles, some
+  Unreal Engine games run through Proton) avoid crashing --
+  [Phoronix](https://www.phoronix.com/news/Fedora-39-VM-Max-Map-Count),
+  [GamingOnLinux](https://www.gamingonlinux.com/2024/04/arch-linux-changes-vmmax-map-count-to-match-fedora-ubuntu-for-better-gaming/).
+  No other sysctl values were added -- per the brief's own "anything you cannot justify,
+  leave out" rule, this is the only one with a citable, specific justification.
+- **Steam Play (Proton):** ships through Steam itself, not a separate OS package --
+  documented in the same README as a one-time Steam Settings toggle, per the brief.
+- **Performance tools, justified individually, not as a bundle:** `gamemode` applies
+  its tuning (CPU governor, I/O priority, GPU performance level, screensaver inhibit)
+  dynamically, only while a game invoked via `gamemoderun` is actually running, and
+  reverts automatically on exit -- this is why the image ships `gamemode` itself rather
+  than a second, permanent, always-on sysctl file duplicating what it already does
+  correctly and temporarily. `mangohud` is an opt-in overlay (FPS/frametime/temps), not
+  a performance change on its own.
+
+**Not done:** actually booting a gaming-edition ISO and confirming Steam/OBS/gamemode
+launch correctly on real or virtualized GPU hardware -- this environment has no
+display and the Lima VM's virtualized GPU isn't representative of a real gaming
+target. The package list and sysctl value are verified against real bookworm/i386
+package indices and a real external citation, not assumed, but a real boot test still
+needs to happen before calling this milestone fully proven.
 
 ---
 
