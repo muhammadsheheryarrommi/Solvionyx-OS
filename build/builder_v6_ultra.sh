@@ -495,29 +495,52 @@ echo "Skipping live-tools (broken package in Debian 12)"
 # ships a kernel with no initrd and no modules.dep. That is exactly what the
 # 2026-09-07 build produced -- and dpkg-divert --list showed nothing wrong,
 # because the stub is a plain symlink, not a diversion. See BUILD-STATE.md.
+# True when \$1 is missing, or resolves to the same inode as /bin/true.
+# NB: compare RESOLVED paths. On merged-/usr Debian /bin is a symlink to
+# /usr/bin, so readlink -f on a "ln -sf /bin/true" stub yields /usr/bin/true --
+# comparing against the literal string /bin/true never matches and the stub
+# sails straight through the check.
+tool_is_stub() {
+  [ ! -e "\$1" ] && return 0
+  [ "\$(readlink -f "\$1")" = "\$(readlink -f /bin/true)" ] && return 0
+  return 1
+}
+
 restore_kernel_tool() {
   tool="\$1"; pkg="\$2"
 
-  rm -f "\$tool"
-  dpkg-divert --remove --rename "\$tool" 2>/dev/null || true
+  # Undo every diversion still pointing at this path. live-tools installs its
+  # OWN diversion during the package run, and dpkg parks whatever sits at the
+  # path (our /bin/true stub) under live-tools' .orig name -- so a single
+  # --remove --rename cheerfully restores the stub. Loop until none are left.
+  for _attempt in 1 2 3; do
+    dpkg-divert --list "\$tool" 2>/dev/null | grep -q . || break
+    dpkg-divert --remove --rename "\$tool" 2>/dev/null || true
+  done
 
-  # Fall back to the copy parked before the live-tools workaround ran.
-  if [ ! -e "\$tool" ] && [ -e "\${tool}.real-backup" ]; then
-    mv -f "\${tool}.real-backup" "\$tool"
+  # Whatever we now have, if it is a stub (or absent) prefer the parked copy.
+  if tool_is_stub "\$tool"; then
+    rm -f "\$tool"
+    if [ -e "\${tool}.real-backup" ]; then
+      mv -f "\${tool}.real-backup" "\$tool"
+    fi
   fi
 
-  # Last resort: recover it from the owning package.
-  if [ ! -e "\$tool" ] || [ "\$(readlink -f "\$tool")" = /bin/true ]; then
+  # Still a stub? Recover it from the owning package.
+  if tool_is_stub "\$tool"; then
     echo "[BUILD] \$tool missing or stubbed; reinstalling \$pkg"
+    rm -f "\$tool"
     DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall "\$pkg" || true
   fi
 
-  rm -f "\${tool}.real-backup"
-
-  if [ ! -e "\$tool" ] || [ "\$(readlink -f "\$tool")" = /bin/true ]; then
-    echo "[BUILD] FATAL: \$tool is still missing or stubbed to /bin/true"
+  # Assert BEFORE discarding the backup -- deleting it unconditionally is how
+  # the good binary got destroyed on the 01:08 run.
+  if tool_is_stub "\$tool"; then
+    echo "[BUILD] FATAL: \$tool is missing or still stubbed to /bin/true"
+    echo "[BUILD]        resolves to: \$(readlink -f "\$tool" 2>/dev/null || echo '<missing>')"
     exit 1
   fi
+  rm -f "\${tool}.real-backup"
   echo "[BUILD] ✓ \$tool restored (-> \$(readlink -f "\$tool"))"
 }
 
