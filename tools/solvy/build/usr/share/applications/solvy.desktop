@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Solvy AI Assistant
-Exec=/usr/bin/solvy
-Icon=solvy
-Terminal=true
-Categories=Utility;AI;

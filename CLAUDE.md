@@ -1,0 +1,374 @@
+# CLAUDE.md — Solvionyx OS
+
+Context for Claude Code sessions in this repository. Read before touching anything.
+
+This file was regenerated fresh on 2026-09-06 against `Moonbridgesystems/Solvionyx-OS`
+(HEAD `d4b2617`, "Phase 2+3: Installer user creation, AI assistant, full branding"). A
+prior draft of this file existed and made several claims that direct verification
+against this repo's actual current state disproved — see "Where the prior analysis was
+wrong" below. Trust this version; if it and the prior draft disagree, this one was
+checked against real file contents, git history, and the actual builder script.
+
+---
+
+## What this is
+
+Solvionyx OS is a Debian 12 (Bookworm) derivative built by Solviony Inc. It ships in
+three editions (GNOME / KDE / XFCE) and is assembled by a single large bash script that
+debootstraps a chroot, installs packages, injects branding, and produces a live ISO with
+a Calamares installer.
+
+There is no application framework here. This repo is **a build script plus a pile of
+assets and small Python/GTK/Qt utilities that get copied into a chroot.** Almost every
+bug in it is a copy/path/permission bug, not a logic bug. Keep that in mind before
+reaching for a clever fix.
+
+**Entry point:** `build/builder_v6_ultra.sh` (~2400 lines). Everything flows through it.
+
+```bash
+sudo bash build/builder_v6_ultra.sh gnome   # or kde | xfce
+# output -> solvionyx_build/
+```
+
+---
+
+## Hard rules
+
+1. **Never commit signing material.** No `db.key`, `db.crt`, `*.pem`, `*.p12`, no base64
+   of any of them. `db.crt.b64`, `db.key.b64`, `secureboot/db.crt`, and `secureboot/db.key`
+   were all tracked in git until Prompt A, Commit 2 (`git rm --cached`, `.gitignore`
+   updated, a pre-commit hook now blocks re-adding anything matching these patterns) — a
+   real 4096-bit RSA Secure Boot signing key + matching self-signed cert
+   (`CN=Solvionyx SecureBoot`, valid 2025-12-07 to 2035-12-05), verified by decoding and
+   cross-checking the public key fingerprint of both forms. **Untracking is not rotation
+   — this key is still burned and still needs to be regenerated.** It also still exists
+   in this branch's git history (a prior draft of this file claimed it "has been
+   rotated" — that claim was false when checked, and removing it from the current tree
+   doesn't retroactively make it true). Treat this key as compromised: generate a new
+   one, and re-enroll it wherever the old one is trusted. CI should inject the new key from a
+   secret at build time; the repo should never hold it.
+2. **Never commit build logs.** `build*.log`, `build-output*.log`, `phase1-build.log`.
+   Eighteen numbered `build-output-buildNN.log` files plus three more are currently
+   tracked (~166k lines total) — clean these up.
+3. **Never commit API keys or OAuth client secrets.** `solviony-ai/ai.env` is gitignored
+   and must stay that way (confirmed: never committed). The Solviony platform
+   integration guide (`docs/integration-guide.md`) originally included a real OAuth
+   `client_secret` — it has been stripped from the copy in this repo. **Solvionyx OS
+   must use the public device-flow client (client_id only, no secret)** — a distributed
+   OS image is identical on every install, so any embedded secret is trivially
+   extractable and provides no real security. If any code path requires a
+   `client_secret`, that's a sign the OAuth server needs to register this client as
+   public, not a sign the secret belongs in this codebase.
+4. **All new shell scripts must be LF, not CRLF.** See the CRLF section below — this is
+   a much bigger problem than "a handful of files."
+5. **Do not modify Solviony backend services from this repo.** Solviony ID, Cloud, and
+   Labs backends are out of scope for OS work. This repo consumes their APIs only.
+
+---
+
+## Platform constraints (do not fight these)
+
+- **Debian 12 ships GNOME 43.** Core apps are libadwaita. libadwaita compiles its
+  stylesheet in and ignores custom GTK themes. `gnome-control-center` **cannot** be
+  reskinned. Any task that requires a redesigned Settings app requires writing a new
+  GTK3 application, not theming.
+- **Per-window blur/translucency is not available.** `Blur My Shell` covers shell
+  surfaces only, not application windows.
+- **Base is Bookworm.** Package versions are frozen. Anything needing a newer GNOME,
+  Mesa, or kernel needs backports, explicitly configured.
+- **No i386 architecture enabled.** Steam requires it (`dpkg --add-architecture i386`).
+  Confirmed absent from `build/builder_v6_ultra.sh`.
+
+---
+
+## Repo layout
+
+```
+build/builder_v6_ultra.sh    THE build script. Start here for anything ISO-related.
+build/env.sh                 Build variables.
+build/config/package-lists/  Per-edition package lists (base/gnome/kde/xfce.list).
+.github/workflows/           CI: builds all editions, signs, uploads to GCS, releases.
+
+branding/                    Assets copied into the chroot.
+  plymouth/                  Boot splash theme + script
+  grub/Solvionyx-Aurora/     GRUB theme
+  calamares/                 Installer branding, slideshow, custom Python module (create-user)
+  gnome/*.gschema.override   GNOME defaults (wallpaper, UX)
+  desktop-capabilities/      Per-DE command mappings read by welcome app
+
+solviony-ai/                 Solvy assistant + the new Phase 2/3 "Solvionyx AI" pieces
+                              (ai_launcher.py, ai_service.py, solvy-tray.py, solvy-cli.py,
+                              solvy-quick.py) that install to /opt/solvionyx-ai/.
+                              solviony-ai/solvy/ is the OLD PyQt5 implementation, now
+                              installed to /usr/share/solvionyx/solvy/ (Prompt A, Commit 3).
+                              solvy/runtime/ and solvy/onboarding/ are still uninstalled --
+                              deliberately left for Milestone 3 to decide, not dead code.
+welcome-app/                 First-boot Qt welcome app, install path now canonical.
+                              solvionyx-welcome.py IS what autostarts; solvionyx-firstboot.sh
+                              is still bypassed by the builder's own inline autostart entry
+                              -- that's an execution-flow question for Milestone 7 Issue 4,
+                              not a path problem (which Prompt A did fix).
+control-center/              Solvionyx Control Center (GTK). Path was already canonical.
+oem/                          Only solvionyx-oem-enable.sh remains -- a small dev/test
+                              helper (manually flips the OEM flag file), not chroot-shipped
+                              code. The orphaned cleanup .sh/.service here and under
+                              branding/oem/ were deleted in Prompt A, Commit 4; the
+                              builder's own inline implementation is what actually ships.
+secureboot/                  Only .gitkeep is tracked now (Prompt A, Commit 2). The actual
+                              key/cert are gitignored and must come from CI secrets --
+                              they still need to be freshly generated; see Hard Rule 1.
+docs/                        Scope PDF + sanitized integration guide (this session's additions)
+design/reference/            Concept stills + video frames for the UI reskin (Milestone 1)
+```
+
+---
+
+## Fixed by Prompt A (Foundation), 2026-09-07
+
+Four commits, each reviewed as a diff before committing, per the brief:
+
+1. **Line endings** — `.gitattributes` added (LF enforced for `.sh`/`.service`/`.desktop`/
+   `.py`/`.conf`/`.script`); all 122 then-CRLF tracked files normalized to LF.
+2. **Gitignore + cleanup** — `secureboot/*` (except `.gitkeep`), `db.key*`/`db.crt*`/
+   `db.cer`, `*.pem`/`*.p12`/`*.pfx`/`*.env`, and every build-log variant are now
+   gitignored. The actual tracked key/cert/log/`.bak.*` files were removed from tracking
+   (`git rm --cached`, working tree untouched). A `.githooks/pre-commit` hook (enabled via
+   `git config core.hooksPath .githooks`) now blocks staging anything matching those
+   patterns, and separately blocks any staged diff introducing a PEM private-key header.
+3. **Canonical paths** — welcome-app, solvy, and control-center all now agree on
+   `/usr/share/solvionyx/<name>/`. The builder was the thing out of sync for welcome-app
+   (installing to `/usr/share/solvionyx-welcome/` while every reference already assumed
+   the canonical path); solvy had no install block at all before this.
+4. **Dead code** — deleted: `tools/solvy/` entirely (confirmed byte-identical duplicate of
+   `solviony-ai/solvy/` via md5sum, plus two files with zero references anywhere outside
+   itself), `branding/auto-theme/{auto-theme.sh,auto-theme.service}` and
+   `recovery/tools/recovery_menu.sh` (both literal one-line placeholder stubs -- "Auto
+   theme placeholder running...", "Recovery Menu (Placeholder)" -- not real
+   functionality), and both orphaned OEM-cleanup `.sh`/`.service` pairs under
+   `branding/oem/` and `oem/` (the builder's own inline `solvionyx-oobe-cleanup.service`
+   is the actual, working implementation). **Deliberately NOT deleted**:
+   `solviony-ai/solvy/runtime/solvy-env.sh` and `solviony-ai/solvy/onboarding/` are a
+   real, coherent, matched writer/reader pair (onboarding writes API keys to
+   `/etc/solvionyx/ai/keys/*.key`, solvy-env.sh reads them) for the OLD Solvy's key
+   storage -- genuinely unfinished, not dead, and Milestone 3 Task 1 ("unify API key
+   storage on ONE path") is exactly where the decision to adapt or discard this belongs,
+   not Prompt A.
+
+**Still not done, not in scope for Prompt A:** the actual Secure Boot key needs to be
+freshly generated (Hard Rule 1) and injected via CI secrets -- untracking it doesn't
+rotate it. The autostart/first-boot-loop execution logic (Milestone 7, Issue 4) is
+unchanged. None of Milestones 1-6 have started.
+
+---
+
+## Known defects (freshly verified 2026-09-06, resolved items marked; not carried over from any prior draft)
+
+### CRLF line endings — repo-wide, not isolated — ✅ FIXED, Prompt A Commit 1
+
+A prior draft of this file listed 7 specific CRLF-broken files. **The actual scope was
+far larger.** Verified with `file` (not grep) on every tracked non-binary file: over 120
+tracked files had CRLF or mixed CRLF/LF line endings, including `README.md`, `LICENSE`,
+`.gitignore` itself, nearly everything under `branding/`, and most of `solviony-ai/solvy/`
+(confirmed by raw byte inspection, `0d 0a` sequences, not just tool output). All
+normalized to LF; `.gitattributes` now enforces LF going forward for the extensions that
+actually break on CRLF (`.sh`/`.service`/`.desktop`/`.py`/`.conf`/`.script`).
+`build/builder_v6_ultra.sh`'s `copy_unix_file()` (~line 907) still strips CR on copy as
+defence in depth, but is no longer the only thing standing between a CRLF file and a
+broken shebang.
+
+### Install paths that didn't match what references expected — ✅ FIXED, Prompt A Commit 3
+
+| What | Was installed to | Referenced as | Now |
+|---|---|---|---|
+| Welcome app | `/usr/share/solvionyx-welcome/` | `/usr/share/solvionyx/welcome-app/...` | Builder now installs to the canonical path the references already assumed |
+| `solvy.desktop` (old PyQt5 Solvy) | nowhere | `/usr/share/solvionyx/solvy/solvy.py` | Builder now has a real install block for solvy's core files |
+| Control-center | `/usr/share/solvionyx/control-center/` | same | Was already consistent |
+
+`solvy-onboarding.desktop`/`.py` (`/usr/share/solvy/onboarding/...`) and the
+`/usr/bin/solvy` vs `/usr/local/bin/solvy` mismatch were both in the dead
+`tools/solvy/build/` duplicate tree — resolved by deleting that tree (Commit 4), not by
+a path fix.
+
+**Not fixed, and deliberately not touched:** the builder's inline autostart entry
+(~line 1046, now shifted slightly by the solvy install block) execs `solvionyx-welcome.py`
+directly and never touches `solvionyx-firstboot.sh`, regardless of where either file
+lives — that's the real mechanical cause of the first-boot loop, and it's an execution-
+flow question for Milestone 7 Issue 4 ("report the sequence in prose before changing
+code"), not something Prompt A's path-consistency commit should silently alter.
+
+The Phase 2/3 AI pieces (`ai_launcher.py`, `ai_service.py`, `solvy-tray.py`,
+`solvy-quick.py`) install to `/opt/solvionyx-ai/` and were already internally consistent
+— left untouched.
+
+### Two orphaned OEM-cleanup implementations — ✅ DELETED, Prompt A Commit 4
+
+`branding/oem/solvionyx-oem-cleanup.service` and `oem/solvionyx-oem-cleanup.service` were
+two **different, both-unused** service files, each pointing at a `.sh` script under
+`/usr/lib/solvionyx/oem*/` that the builder never created. The builder writes its own
+third implementation entirely inline (heredoc, ~line 1504): `solvionyx-oobe-cleanup.service`
+→ `/usr/libexec/solvionyx-oobe/cleanup`, which **is** correctly created and enabled and
+is the one actually shipping. Both orphaned pairs deleted rather than rewired, since
+re-wiring them would just create a third parallel, redundant implementation.
+
+### Scripts never installed by the builder — mixed outcome, Prompt A Commit 4
+
+Confirmed by direct grep against `build/builder_v6_ultra.sh`, none referenced anywhere:
+- `recovery/tools/recovery_menu.sh` and `branding/auto-theme/{auto-theme.sh,.service}` —
+  **deleted.** Both were literal one-line placeholder stubs (`echo "...Placeholder"` /
+  `echo "Auto theme placeholder running..."`), not real, unfinished, or salvageable
+  functionality.
+- `solviony-ai/solvy/runtime/solvy-env.sh` (exports `OPENAI_API_KEY`/`GEMINI_API_KEY` by
+  reading `/etc/solvionyx/ai/keys/*.key`) and `solviony-ai/solvy/onboarding/` (a real,
+  95-line working GTK wizard that writes those same key files) — **left alone,
+  deliberately not installed.** This is a genuine, coherent, matched pair for the OLD
+  Solvy's key storage, not dead code in the "abandoned stub" sense. The new
+  `ai_service.py` already reads keys from a different path (`/etc/solvionyx/ai.env`)
+  instead, and Milestone 3 Task 1 explicitly calls for unifying onto ONE key-storage
+  path — that milestone owns the decision of whether to adapt this onboarding UI onto
+  the new path or build a fresh one, not Prompt A.
+- `oem/solvionyx-oem-enable.sh` (8 lines, manually writes the `/etc/solvionyx/oem-enabled`
+  flag the builder's own inline `enable-oem-mode` checks for) — **left alone.** Reads as
+  a developer/testing helper for manually flipping the OEM flag, not something the image
+  itself needs to ship.
+
+### Solvy existed twice, confirmed byte-identical where they overlapped — ✅ DELETED, Prompt A Commit 4
+
+`md5sum` confirmed `solviony-ai/solvy/solvy.py` and
+`tools/solvy/build/usr/lib/solvy/solvy.py` were **byte-identical**. The only structural
+difference between the two trees was that `solviony-ai/solvy/` additionally had
+`onboarding/` and `runtime/` subdirectories `tools/solvy/build/` lacked, and confirmed
+zero references anywhere in the repo besides itself and this file. The entire
+`tools/solvy/` directory (the duplicate tree, plus `solvy.service` and
+`solvy_3.0_amd64.deb`, neither referenced anywhere either) has been deleted.
+
+This PyQt5 `solvy.py` (now correctly installed via Commit 3, still present at
+`solviony-ai/solvy/`) is separate from the new GTK-based Phase 2/3 AI pieces in
+`solviony-ai/*.py` (ai_launcher, ai_service, solvy-tray, solvy-cli, solvy-quick) — those
+are a newer, different implementation that actually makes real LLM calls; `solvy.py`
+has hardcoded string replies. Consolidate per Milestone 3, Task 1.
+
+Additional Solvy defects, confirmed present (in the surviving `solviony-ai/solvy/` tree,
+not the now-deleted duplicate):
+- `tools/solvy/solvy.service` (now deleted along with the rest of that tree) ran
+  `ExecStart=/usr/bin/solvy --daemon` with `Restart=on-failure`; `solvy.py` has no
+  argument parsing and opens a Qt window immediately — as a system service with no
+  display this crash-loops every few seconds forever. Worth remembering when Milestone 3
+  decides whether `solvy.py` itself gets a real daemon mode or gets retired outright.
+- `solviony-ai/solvionyx-ai.service` runs `User=root` — confirmed via
+  `git grep -l "User=root" -- '*.service'`, the only such unit in the repo. Needs a
+  dedicated system user (no shell, no home) per Milestone 3, Task 1.
+- `voice/wakeword_engine.py` and `voice/stt_engine.py` (under `solviony-ai/solvy/voice/`)
+  both call `recognize_google()` and string-match — not verified line-by-line in this
+  pass, but present at the paths the prior draft described. Treat as unverified-but-
+  plausible pending a direct read before Milestone 3, Task 3 work begins.
+
+### Missing packages (confirmed via direct read of `build/builder_v6_ultra.sh` lines ~340-378)
+
+Not present anywhere in the main install list or any per-edition `build/config/package-lists/*.list`:
+- `packagekit` — without a PackageKit backend, GNOME Software has nothing to install
+  with, and nothing handles `application/vnd.debian.binary-package`. **Most likely root
+  cause of "downloaded installers cannot be executed."**
+- `gdebi-core`, `flatpak`, `gnome-software-plugin-flatpak`
+- `python3-secretstorage` (needed for Milestone 2's token storage), `qrencode` (needed
+  for the device-flow QR code)
+- i386 architecture (`dpkg --add-architecture i386`, confirmed absent) + `steam-installer`,
+  `obs-studio`, `mesa-vulkan-drivers:i386`, `libgl1-mesa-dri:i386`, `gamemode`,
+  `mangohud` (all Gaming Edition, Milestone 6)
+
+Present and correctly installed: `plymouth`, `plymouth-themes`, `calamares`,
+`network-manager`, `python3-pyqt5`, `timeshift`, `unattended-upgrades`,
+`apt-listchanges`, `fwupd`, `mesa-vulkan-drivers`. `python3-gi`/`gir1.2-gtk-3.0` are
+installed separately inside the chroot later in the script (~line 900), not in the main
+list — worth consolidating but not currently broken.
+
+### No OAuth/device-flow/AppStream integration exists
+
+Confirmed via `git grep` across `.py`/`.sh`/`.conf`/`.desktop`: zero references to
+`oauth`, `device_code`, `appstream`, or `cloud.solviony` anywhere in this repo. The only
+`solviony.com` references are static marketing links (`HOME_URL`, `SUPPORT_URL`,
+`STORE_URL`) in the builder script, control-center, and welcome-app. **Milestone 2
+(Solviony ID) and Milestone 4's AppStream wiring are both fully greenfield.**
+
+---
+
+## Milestone status (re-derived from the above, not copied from any prior draft)
+
+| # | Scope | State |
+|---|---|---|
+| 1 | Aurora UI reskin | Plymouth/GRUB/Calamares/gschema present. No GDM theme, lock screen, GTK theme, or icon theme found. |
+| 2 | Solviony ID + Cloud | **0%.** No OAuth code anywhere in the tree. Fully greenfield. Public device-flow client only — see Hard Rule 3. |
+| 3 | Solvy AI upgrade | Exists in two forms: old PyQt5 (`solviony-ai/solvy/`, hardcoded replies, duplicated byte-for-byte in `tools/solvy/`) and new Phase 2/3 pieces (`solviony-ai/ai_*.py`, `solvy-*.py`, real LLM calls, correctly wired to `/opt/solvionyx-ai/`). Consolidate onto the latter. |
+| 4 | App Store + Labs | `gnome-software` installs; no AppStream dconf override, no packagekit backend for it to actually install anything with. |
+| 5 | Update framework | `unattended-upgrades`/`fwupd` present. No UI, notifications, or history found. |
+| 6 | Gaming Edition | **0%.** No Steam, OBS, Proton, or i386. |
+| 7 | Bug fixes | Root causes for issues 1 and 4 identified above; issues 2 and 3 need reproduction in a live build, not yet done in this pass. |
+
+---
+
+## Integration targets (Milestone 2 and 4)
+
+Full detail in `docs/integration-guide.md` (sanitized — client secret removed, see Hard
+Rule 3). Summary:
+
+- **Solviony ID:** OAuth 2.0 Device Authorization Grant against `https://solviony.com`.
+  Endpoints: `/oauth/device/code`, `/oauth/device/authorize`, `/oauth/token`,
+  `/api/user`. Client ID `a240a20e-0c62-4798-adb3-4ccdaf5b6d36` is not sensitive and can
+  live in OS config; **no client secret belongs in this repo** (see Hard Rule 3).
+- **Solviony Cloud:** exchange the ID token via
+  `POST https://cloud.solviony.com/api/auth/device-token` for a Sanctum token, then use
+  that for all Drive/Sync/Mail calls. Register the device via `/api/sync/register` with
+  `platform: "solvionyx_os"`.
+- **Labs / App Store:** AppStream collection feed at
+  `https://solviony.com/labs/appstream.xml`, public, no auth — confirmed genuinely
+  public per the integration guide. Wire into GNOME Software via a dconf override at
+  `/etc/dconf/db/local.d/00-solviony-appstream`. **The JSON API endpoints for
+  entitlements/purchase/download (`/api/labs/*`) have NOT been independently verified as
+  live in this pass** — the integration guide documents them but Milestone 4's own brief
+  says a prior `php artisan route:list --path=labs` check found only web/session routes.
+  Test each with curl before building client code against them.
+
+**Token storage:** OS keyring (libsecret / kernel keyring). Never a plaintext config
+file.
+
+**No staging environment exists.** Everything runs against production. Test with a
+disposable Solviony ID account.
+
+---
+
+## Where the prior analysis was wrong
+
+For anyone comparing this file to an earlier draft: the earlier draft claimed the
+Secure Boot signing key "was previously leaked... and has been rotated." **This was false
+at the time this file was first checked** — `db.crt.b64`, `db.key.b64`, `secureboot/db.crt`,
+and `secureboot/db.key` were all still tracked in git (since untracked, see Hard Rule 1 --
+still not rotated), and decoding them confirmed a real, internally-consistent 4096-bit
+key pair, not a placeholder. It also undercounted the
+CRLF problem by roughly 17x (7 files claimed vs. 120+ found). Both discrepancies are
+exactly why Milestone 0 (recon) exists — re-verify claims like these against the actual
+repo before building on top of them, rather than trusting a prior write-up.
+
+---
+
+## Conventions
+
+- Shell: `#!/bin/bash`, `set -euo pipefail`, LF endings.
+- Python: stdlib-first. The chroot has `python3`, `python3-pyqt5`, `python3-gi`,
+  `gir1.2-gtk-3.0`. Anything else must be added to the package list.
+- New files copied into the chroot go through `copy_unix_file` or an equivalent that
+  strips CR and sets an explicit mode.
+- Canonical install prefix (target state, not yet consistent): `/usr/share/solvionyx/`.
+  `/opt/solvionyx-ai/` is the separate, already-consistent prefix for the Phase 2/3 AI
+  pieces — leave that one alone.
+- Systemd units: no `User=root` for network-facing services.
+
+## Testing
+
+There is no test suite. Verification is: build the ISO, boot it in a VM, check the
+thing. A full build takes 30-60 minutes, so batch changes rather than iterating one at
+a time. Build environment for this session: a Lima VM (`solvionyx-build`, Ubuntu 24.04)
+with `debootstrap`/`squashfs-tools`/`xorriso`/`sbsigntool`/`dosfstools`/`xz-utils`
+installed, with its own native clone at `~/Solvionyx-OS` inside the VM (chroot/device-
+node work needs a real Linux filesystem, not a host-shared mount).
+
+For quick checks that don't need a full build, inspect the chroot directly after the
+package stage rather than rebuilding from scratch.
