@@ -379,11 +379,35 @@ mkdir -p /tmp /var/tmp /var/cache/apt/archives/partial /var/lib/dpkg/tmp.ci
 chmod 1777 /tmp /var/tmp
 chmod 755 /var/cache/apt/archives /var/cache/apt/archives/partial /var/lib/dpkg /var/lib/dpkg/tmp.ci
 
-# Disable kernel/initramfs triggers
-dpkg-divert --add --rename --divert /usr/sbin/update-initramfs.disabled /usr/sbin/update-initramfs || true
-ln -sf /bin/true /usr/sbin/update-initramfs
-dpkg-divert --add --rename --divert /sbin/depmod.disabled /sbin/depmod || true
-ln -sf /bin/true /sbin/depmod
+# Suppress initramfs regeneration during the package install.
+#
+# This used to divert update-initramfs and depmod and drop /bin/true symlinks
+# at their paths. That mechanism is why two builds shipped/aborted with no
+# initramfs and no modules.dep, and it is unfixable in place:
+#   * dpkg-divert --remove --rename prints "Removing ..." BEFORE attempting the
+#     rename and silently rolls back when the destination is occupied, so the
+#     stub made every removal a no-op that looked like a success;
+#   * live-tools (required by live-boot and live-config, so it cannot be
+#     purged) adds its own diversion mid-install and parks whatever is at the
+#     path -- our stub -- under .orig.initramfs-tools, so even a correct
+#     --rename restored the stub.
+# initramfs-tools has a supported switch for exactly this. Use it: no
+# diversions, no symlink swapping, nothing to restore incorrectly.
+mkdir -p /etc/initramfs-tools
+if [ -f /etc/initramfs-tools/update-initramfs.conf ]; then
+  cp -a /etc/initramfs-tools/update-initramfs.conf \
+        /etc/initramfs-tools/update-initramfs.conf.solvionyx-orig
+  sed -i 's/^update_initramfs=.*/update_initramfs=no/' \
+        /etc/initramfs-tools/update-initramfs.conf
+else
+  echo 'update_initramfs=no' > /etc/initramfs-tools/update-initramfs.conf
+fi
+grep -q '^update_initramfs=no' /etc/initramfs-tools/update-initramfs.conf \
+  || echo 'update_initramfs=no' >> /etc/initramfs-tools/update-initramfs.conf
+echo "[BUILD] initramfs updates suppressed for the package install"
+
+# depmod is deliberately NOT disabled. Stubbing it is what left both kernels
+# without modules.dep; it costs seconds per kernel and correctness matters more.
 
 echo "===== UPDATING APT ====="
 apt-get update
@@ -392,15 +416,7 @@ echo "===== INSTALLING PACKAGES (this takes 15-30 minutes) ====="
 # Try to fix any broken packages first
 apt-get install -f -y || true
 
-# Remove diversion to avoid conflict with live-tools.
-# The /bin/true stub deliberately stays in place for the package install, but
-# the parked real binary must NOT be deleted here -- the restore block below is
-# the only thing that can put it back. Deleting it is what shipped a chroot
-# whose /usr/sbin/update-initramfs was a live /bin/true symlink (BUILD-STATE.md).
-dpkg-divert --remove /usr/sbin/update-initramfs 2>/dev/null || true
-if [ -e /usr/sbin/update-initramfs.disabled ]; then
-  mv -f /usr/sbin/update-initramfs.disabled /usr/sbin/update-initramfs.real-backup
-fi
+# (No diversion juggling here any more -- update_initramfs=no handles it.)
 
 # Main package installation with retries
 RETRIES=3
@@ -477,75 +493,50 @@ echo "Installing live-tools with conflict workaround..."
 if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends live-tools 2>&1 | tee /tmp/live-tools-install.log; then
   if grep -q "diversion.*clashes" /tmp/live-tools-install.log; then
     echo "Detected dpkg diversion conflict, applying workaround..."
-    # Remove conflicting diversion and retry (preserving the real binary)
-    dpkg-divert --remove /usr/sbin/update-initramfs 2>/dev/null || true
-    if [ -e /usr/sbin/update-initramfs.disabled ]; then
-      mv -f /usr/sbin/update-initramfs.disabled /usr/sbin/update-initramfs.real-backup
-    fi
+    # live-tools' own diversion is legitimate; leave it alone and just retry.
     dpkg --configure -a
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends live-tools || echo "live-tools install failed, continuing without it..."
   fi
 fi
 echo "Skipping live-tools (broken package in Debian 12)"
 
-# Restore kernel tools.
+# Re-enable initramfs generation.
 #
-# This has to be bulletproof. If either tool is left pointing at /bin/true,
-# every later initramfs and module-dependency step silently no-ops and the ISO
-# ships a kernel with no initrd and no modules.dep. That is exactly what the
-# 2026-09-07 build produced -- and dpkg-divert --list showed nothing wrong,
-# because the stub is a plain symlink, not a diversion. See BUILD-STATE.md.
-# True when \$1 is missing, or resolves to the same inode as /bin/true.
-# NB: compare RESOLVED paths. On merged-/usr Debian /bin is a symlink to
-# /usr/bin, so readlink -f on a "ln -sf /bin/true" stub yields /usr/bin/true --
-# comparing against the literal string /bin/true never matches and the stub
-# sails straight through the check.
-tool_is_stub() {
-  [ ! -e "\$1" ] && return 0
-  [ "\$(readlink -f "\$1")" = "\$(readlink -f /bin/true)" ] && return 0
-  return 1
-}
+# Nothing to un-divert and nothing to un-stub: the install phase only flipped
+# update_initramfs in initramfs-tools' own config, so restoring is a one-line
+# change that cannot half-succeed the way the old symlink dance did.
+if [ -f /etc/initramfs-tools/update-initramfs.conf.solvionyx-orig ]; then
+  mv -f /etc/initramfs-tools/update-initramfs.conf.solvionyx-orig \
+        /etc/initramfs-tools/update-initramfs.conf
+else
+  sed -i 's/^update_initramfs=.*/update_initramfs=yes/' \
+        /etc/initramfs-tools/update-initramfs.conf 2>/dev/null || true
+fi
+if grep -q '^update_initramfs=no' /etc/initramfs-tools/update-initramfs.conf 2>/dev/null; then
+  echo "[BUILD] FATAL: update_initramfs is still 'no' after restore"
+  exit 1
+fi
+echo "[BUILD] ✓ initramfs updates re-enabled"
 
-restore_kernel_tool() {
-  tool="\$1"; pkg="\$2"
+# Resolve the REAL initramfs-tools binary. live-tools diverts
+# /usr/sbin/update-initramfs to its own wrapper; call the genuine one directly
+# so generation does not depend on that wrapper's behaviour. The live-boot
+# hooks live in /usr/share/initramfs-tools/hooks and are picked up either way.
+UPDATE_INITRAMFS=/usr/sbin/update-initramfs
+if [ -x /usr/sbin/update-initramfs.orig.initramfs-tools ]; then
+  UPDATE_INITRAMFS=/usr/sbin/update-initramfs.orig.initramfs-tools
+fi
+if [ ! -x "\$UPDATE_INITRAMFS" ]; then
+  echo "[BUILD] FATAL: no usable update-initramfs found"
+  ls -l /usr/sbin/update-initramfs* 2>&1 | sed 's/^/[BUILD]        /'
+  exit 1
+fi
+echo "[BUILD] using \$UPDATE_INITRAMFS"
 
-  # Undo every diversion still pointing at this path. live-tools installs its
-  # OWN diversion during the package run, and dpkg parks whatever sits at the
-  # path (our /bin/true stub) under live-tools' .orig name -- so a single
-  # --remove --rename cheerfully restores the stub. Loop until none are left.
-  for _attempt in 1 2 3; do
-    dpkg-divert --list "\$tool" 2>/dev/null | grep -q . || break
-    dpkg-divert --remove --rename "\$tool" 2>/dev/null || true
-  done
-
-  # Whatever we now have, if it is a stub (or absent) prefer the parked copy.
-  if tool_is_stub "\$tool"; then
-    rm -f "\$tool"
-    if [ -e "\${tool}.real-backup" ]; then
-      mv -f "\${tool}.real-backup" "\$tool"
-    fi
-  fi
-
-  # Still a stub? Recover it from the owning package.
-  if tool_is_stub "\$tool"; then
-    echo "[BUILD] \$tool missing or stubbed; reinstalling \$pkg"
-    rm -f "\$tool"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall "\$pkg" || true
-  fi
-
-  # Assert BEFORE discarding the backup -- deleting it unconditionally is how
-  # the good binary got destroyed on the 01:08 run.
-  if tool_is_stub "\$tool"; then
-    echo "[BUILD] FATAL: \$tool is missing or still stubbed to /bin/true"
-    echo "[BUILD]        resolves to: \$(readlink -f "\$tool" 2>/dev/null || echo '<missing>')"
-    exit 1
-  fi
-  rm -f "\${tool}.real-backup"
-  echo "[BUILD] ✓ \$tool restored (-> \$(readlink -f "\$tool"))"
-}
-
-restore_kernel_tool /usr/sbin/update-initramfs initramfs-tools
-restore_kernel_tool /sbin/depmod kmod
+if [ ! -e /sbin/depmod ]; then
+  echo "[BUILD] FATAL: /sbin/depmod is missing"
+  exit 1
+fi
 
 # CRITICAL: Reconfigure live-boot-initramfs-tools now that update-initramfs is enabled
 # This ensures the hooks are properly registered
@@ -568,10 +559,11 @@ if [ ! -f /usr/share/initramfs-tools/hooks/live ]; then
   apt-get install --reinstall -y live-boot-initramfs-tools || true
 fi
 
-# Rebuild module dependency data BEFORE generating any initramfs. depmod was
-# stubbed to /bin/true for the whole package install, so no modules.dep exists
-# yet -- and without it the kernel loads no modules at boot and
-# update-initramfs cannot resolve module dependencies.
+# Rebuild module dependency data BEFORE generating any initramfs. depmod now
+# runs normally during the install, but re-running it here is cheap and
+# guarantees modules.dep is complete and current for every installed kernel --
+# without it the kernel loads no modules at boot and update-initramfs cannot
+# resolve module dependencies.
 if ls /boot/vmlinuz-* >/dev/null 2>&1; then
   for v in /boot/vmlinuz-*; do
     kver="\${v#/boot/vmlinuz-}"
@@ -588,7 +580,7 @@ if ls /boot/vmlinuz-* >/dev/null 2>&1; then
   for v in /boot/vmlinuz-*; do
     kver="\${v#/boot/vmlinuz-}"
     echo "[BUILD] Creating fresh initramfs for \$kver with live-boot hooks"
-    update-initramfs -c -k "\$kver" || true
+    "\$UPDATE_INITRAMFS" -c -k "\$kver" || true
   done
 fi
 
