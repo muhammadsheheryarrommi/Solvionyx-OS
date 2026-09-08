@@ -75,7 +75,7 @@ SOLVY_SRC="$REPO_ROOT/solvy"
 SOLVIONYX_LOGO="$BRANDING_SRC/logo/solvionyx-logo.png"
 [ -f "$SOLVIONYX_LOGO" ] || fail "Missing canonical logo: $SOLVIONYX_LOGO"
 
-AURORA_WALL="$BRANDING_SRC/wallpapers/aurora-bg.jpg"
+AURORA_WALL="$BRANDING_SRC/wallpapers/solvionyx-aurora.png"
 if [ ! -f "$AURORA_WALL" ]; then
   # aurora-bg.jpg is the actual tracked asset; this is only a safety net for
   # if it's ever renamed without updating the line above.
@@ -800,7 +800,28 @@ fi
 ###############################################################################
 log "Setting Inter as default system font"
 if [ "$EDITION" = "gnome" ]; then
-  sudo tee "$CHROOT_DIR/usr/share/glib-2.0/schemas/03-solvionyx-fonts.gschema.override" >/dev/null <<'FONTEOF'
+  # Debian's desktop-base ships 10_desktop-base.gschema.override, which sets the
+# stock Debian wallpaper as the SCHEMA DEFAULT. Override files are applied in
+# lexical order, so this must sort after "10_" to win. (The dconf local db set
+# above already outranks schema defaults, but this covers anything reading the
+# schema default directly, and makes the intent explicit rather than implicit.)
+# NOTE: quoted heredoc and a literal path on purpose -- $AURORA_BG is not
+# defined until much later in this script, so an expanding heredoc here would
+# silently write picture-uri='file://' and leave a blank desktop.
+sudo tee "$CHROOT_DIR/usr/share/glib-2.0/schemas/90-solvionyx-background.gschema.override" >/dev/null <<'BGEOF'
+[org.gnome.desktop.background]
+picture-uri='file:///usr/share/backgrounds/solvionyx/solvionyx-aurora.png'
+picture-uri-dark='file:///usr/share/backgrounds/solvionyx/solvionyx-aurora.png'
+primary-color='#0a1a26'
+secondary-color='#061019'
+picture-options='zoom'
+
+[org.gnome.desktop.screensaver]
+picture-uri='file:///usr/share/backgrounds/solvionyx/solvionyx-aurora.png'
+primary-color='#0a1a26'
+BGEOF
+
+sudo tee "$CHROOT_DIR/usr/share/glib-2.0/schemas/03-solvionyx-fonts.gschema.override" >/dev/null <<'FONTEOF'
 [org.gnome.desktop.interface]
 font-name='Inter 11'
 document-font-name='Inter 11'
@@ -938,7 +959,7 @@ if [ "$EDITION" = "gnome" ]; then
   log "Syncing Plymouth → GDM → Desktop visuals     (Solvionyx Aurora)"
 
   # Canonical paths inside target
-  AURORA_BG="/usr/share/backgrounds/solvionyx/aurora-bg.jpg"
+  AURORA_BG="/usr/share/backgrounds/solvionyx/solvionyx-aurora.png"
   LOGO="/usr/share/pixmaps/solvionyx.png"
 
   sudo tee "$CHROOT_DIR/etc/environment" >/dev/null <<EOF
@@ -950,7 +971,7 @@ EOF
   chroot_sh AURORA_BG="$AURORA_BG" SOLVIONYX_LOGO="$LOGO" <<'EOF'
 set -e
 
-AURORA_BG="${AURORA_BG:-/usr/share/backgrounds/solvionyx/aurora-bg.jpg}"
+AURORA_BG="${AURORA_BG:-/usr/share/backgrounds/solvionyx/solvionyx-aurora.png}"
 LOGO="${SOLVIONYX_LOGO:-/usr/share/pixmaps/solvionyx.png}"
 
 if [ ! -f "$AURORA_BG" ]; then
@@ -1015,11 +1036,64 @@ cat > /etc/gnome-shell/solvionyx-gdm.css <<EOL
 }
 EOL
 
+# WITHOUT THIS FILE NOTHING IN local.d IS EVER READ.
+# dconf only consults a system database if the user profile names it. Debian
+# ships no /etc/dconf/profile/user, so every key this builder wrote to
+# /etc/dconf/db/local.d -- wallpaper, AppStream feed, dock layout -- was
+# silently ignored and Debian's desktop-base default won. That is why the
+# installed system still showed the Debian wallpaper.
+mkdir -p /etc/dconf/profile
+cat > /etc/dconf/profile/user <<'EOL'
+user-db:user
+system-db:local
+EOL
+
 mkdir -p /etc/dconf/db/local.d
 cat > /etc/dconf/db/local.d/02-solvionyx-desktop <<EOL
 [org/gnome/desktop/background]
 picture-uri='file://$AURORA_BG'
 picture-uri-dark='file://$AURORA_BG'
+primary-color='#0a1a26'
+secondary-color='#061019'
+picture-options='zoom'
+
+[org/gnome/desktop/screensaver]
+picture-uri='file://$AURORA_BG'
+primary-color='#0a1a26'
+EOL
+
+# Dock / panel styling -- a floating, centred, translucent dock rather than
+# GNOME's stock edge-to-edge dash.
+cat > /etc/dconf/db/local.d/04-solvionyx-dock <<'EOL'
+[org/gnome/shell/extensions/dash-to-dock]
+dock-position='BOTTOM'
+extend-height=false
+dock-fixed=false
+autohide=true
+autohide-in-fullscreen=true
+intellihide=true
+intellihide-mode='FOCUS_APPLICATION_WINDOWS'
+require-pressure-to-show=false
+show-delay=0.15
+hide-delay=0.25
+dash-max-icon-size=48
+icon-size-fixed=true
+show-apps-at-top=false
+show-show-apps-button=true
+show-trash=false
+show-mounts=false
+custom-theme-shrink=true
+apply-custom-theme=false
+transparency-mode='FIXED'
+background-opacity=0.35
+customize-alphas=true
+min-alpha=0.2
+max-alpha=0.45
+running-indicator-style='DOTS'
+click-action='minimize-or-previews'
+scroll-action='cycle-windows'
+multi-monitor=true
+isolate-workspaces=false
 EOL
 
 # Milestone 4, Task 2: register the public, unauthenticated Solviony Labs
