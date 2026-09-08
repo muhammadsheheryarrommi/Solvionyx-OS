@@ -1,0 +1,34 @@
+---
+componentName: solvionyx
+
+# Supplies --bootloader-id when bootloader.conf does not. Kept here as well as
+# in bootloader.conf so neither path can leave it empty (an empty id made
+# grub-install fail with "Bootloader installation error", error code -2).
+strings:
+    productName:         "Solvionyx OS"
+    shortProductName:    "Solvionyx"
+    version:             "Aurora"
+    shortVersion:        "Aurora"
+    versionedName:       "Solvionyx OS Aurora"
+    shortVersionedName:  "Solvionyx Aurora"
+    bootloaderEntryName: "Solvionyx OS"
+    productUrl:          "https://solviony.com"
+    supportUrl:          "https://solviony.com/support"
+    knownIssuesUrl:      "https://github.com/solviony/Solvionyx-OS/issues"
+    releaseNotesUrl:     "https://solviony.com"
+
+images:
+    productLogo:   "logo.png"
+    productIcon:   "logo.png"
+    productWelcome: "logo.png"
+
+slideshow:      "show.qml"
+slideshowAPI:   2
+
+# Aurora palette -- values taken from design/AURORA-DESIGN.md rather than
+# invented, so the installer matches the signed-off desktop theme.
+style:
+    sidebarBackground:       "#1D6CA7"   # wallpaper-deep
+    sidebarText:             "#FFFFFF"
+    sidebarTextSelect:       "#12202B"   # ink
+    sidebarBackgroundSelect: "#75CEEC"   # accent-soft
