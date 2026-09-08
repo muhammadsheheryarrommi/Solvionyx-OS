@@ -297,7 +297,7 @@ Confirmed via `git grep` across `.py`/`.sh`/`.conf`/`.desktop`: zero references 
 |---|---|---|
 | 1 | Aurora UI reskin | **STEP 1 (design/AURORA-DESIGN.md) signed off; STEP 2 items c-g built, 2026-09-07 — see "Milestone 1" section below.** Plymouth (a), GRUB (b), Calamares branding (part of h) assessed as already matching the sampled palette closely, left as-is. |
 | 2 | Solviony ID + Cloud | **Built, 2026-09-07 — see "Milestone 2" section below.** The `solviony-id/` library the brief assumed already existed (with 16 passing tests) does not exist anywhere in this repo or any repo under Moonbridgesystems/solviony -- confirmed by direct search before writing anything, per this repo's own Prompt-0 discipline. Built from scratch against docs/integration-guide.md's verified API instead. |
-| 3 | Solvy AI upgrade | **Tasks 1, 2, 4 done, 2026-09-07 — see "Milestone 3" section below.** Task 3 (voice/wake-word) deliberately not started; it runs in a later build cycle per the brief's own ordering. |
+| 3 | Solvy AI upgrade | **All 4 tasks done, 2026-09-07 — see "Milestone 3" section below.** Task 3 (voice) ships local wake-word/STT via a dedicated pip venv, first non-apt Python dependency in this repo. |
 | 4 | App Store + Labs | **All 4 tasks done, 2026-09-07 — see "Milestone 4" section below.** Task 3 built as a standalone companion app, not a real gnome-software plugin (see below for why). |
 | 5 | Update framework | **Built, 2026-09-07 — see "Milestone 5" section below.** |
 | 6 | Gaming Edition | **0%.** No Steam, OBS, Proton, or i386. |
@@ -452,7 +452,7 @@ the "Milestone 4" section below. `solviony-id token` is ready for whatever consu
 
 ---
 
-## Milestone 3 — Solvy AI (Tasks 1, 2, 4 built 2026-09-07; Task 3 not started)
+## Milestone 3 — Solvy AI (all 4 tasks built 2026-09-07)
 
 **Task 1, consolidation — done.** Deleted the old PyQt5 implementation entirely:
 `solviony-ai/solvy/{solvy.py,solvy.desktop,solvy-config.json,__init__.py,ui/}` and
@@ -512,10 +512,65 @@ Kept and fixed:
   gets called. Not fixing something that already works would have been the actual
   mistake here.
 
-**Task 3, voice — not started.** `wakeword_engine.py`/`stt_engine.py` (now at
-`/opt/solvionyx-ai/voice/`) are unchanged and still stream audio to `recognize_google()`
-by default. Per the brief's own build-cycle ordering, this runs later, paired with the
-Gaming Edition milestone, not alongside Tasks 1/2/4.
+**Task 3, voice — built, 2026-09-07.** The brief calls this "not negotiable": the old
+`wakeword_engine.py`/`stt_engine.py` called `recognize_google()` on every listen cycle,
+meaning an always-on "Hey Solvy" would have streamed live mic audio to Google
+continuously. Replaced with **openWakeWord** (wake-word, local ONNX model via
+onnxruntime) + **vosk** (STT after wake, local Kaldi model) -- confirmed zero network
+calls in the hot path by reading both libraries' actual source, not assumed.
+
+None of openwakeword/onnxruntime/vosk are packaged in Debian bookworm at all (checked
+directly against the real Packages index) -- this is the first non-apt-packaged Python
+dependency anywhere in this repo. Installed into a dedicated
+`/opt/solvionyx-ai/voice-venv/` (not system Python, `--system-site-packages` so it can
+still see apt-installed `python3-pyaudio`/`python3-gi`), built and tested for real in
+the Lima VM before any of this was written into the builder script:
+- `openwakeword.model.Model` loads a real pretrained ONNX model and correctly scores
+  synthetic silence/noise frames at the exact 1280-sample/80ms/16kHz chunk size its API
+  requires.
+- `vosk.KaldiRecognizer` correctly transcribes a real TTS-generated test utterance
+  end-to-end (imperfectly, as expected for synthesized speech, but the pipeline itself
+  -- model load, `AcceptWaveform`, `FinalResult` JSON -- is real, not mocked).
+- `pyttsx3` (existing `tts_engine.py`, kept as-is) was found to be silently broken in
+  every prior build: its espeak-ng backend shells out to `aplay` for playback, and
+  `alsa-utils` was never in the package list. Fixed by adding it -- this is a real,
+  previously-undiscovered bug affecting every edition, not scoped to voice specifically.
+
+**Real size correction, surfaced to the user before building, per the brief's own "if a
+local engine will not fit the image size budget, tell me and we decide together" rule.**
+The initial estimate (~70-100MB) was wrong: `openwakeword`'s own `__init__.py`
+unconditionally imports a training-only helper (`train_custom_verifier`) that pulls in
+scipy + scikit-learn -- 158MB combined -- even though this codebase only ever calls
+`openwakeword.model.Model` for inference. Verified real installed sizes: onnxruntime
+66M, numpy 43M, vosk 25M, vosk model 68M, scipy 109M, scikit-learn 49M. Asked the user;
+they chose to patch out the one dead import line during the build (`sed`-removing it
+from the installed `__init__.py`) rather than ship the full unmodified chain -- confirmed
+working afterward with neither scipy nor scikit-learn installed at all. Real total
+added to the image: ~190MB venv + ~68MB vosk model.
+
+**Wake phrase, stated honestly rather than implied:** openWakeWord ships pretrained
+models for a fixed set of phrases (alexa, hey_jarvis, hey_mycroft, timer, weather) --
+there is no "Hey Solvy" pretrained model, and training a genuine custom one needs
+openWakeWord's own synthetic-data training pipeline, well out of scope for this pass.
+Ships with **"Hey Jarvis"** as the actual detected phrase; `wakeword_engine.py`'s
+`DEFAULT_WAKE_PHRASE_DISPLAY_NAME` exists specifically so every UI surface shows the
+real phrase rather than falsely claiming "Hey Solvy" already works.
+
+New `solvy-voice-agent.service` (systemd `--user` unit, same reasoning as
+`solviony-id-agent`/the update agent -- needs a real session's PulseAudio/PipeWire and
+mic access, never a system service). `voice_agent.py` orchestrates: wake detection ->
+visible "Listening..." notification (the brief's own requirement, shown for local STT
+too, not just the cloud opt-in, since the actual concern is "is the mic recording") ->
+record until openWakeWord's own bundled VAD detects silence -> transcribe (local vosk
+by default; only `SOLVY_CLOUD_STT=1` in `/etc/solvionyx/voice.env` opts into
+`recognize_google()`, unreachable otherwise) -> send text to `ai_service.py`'s existing
+`/query` endpoint (reuses Milestone 3 Task 2's LLM/history logic verbatim, no
+duplication) -> speak the reply via the existing `tts_engine.py`. Never executes
+LLM-generated shell commands -- the AI service's response text is only ever
+displayed/spoken here, matching Task 4's existing rule. 15 new unit tests across
+`wakeword_engine.py`/`stt_engine.py`/`voice_agent.py`'s testable logic (real model
+inference for the wake-word tests, mocked network/gi for the rest) -- run inside the
+voice-agent venv, not on a bare macOS dev machine.
 
 **Task 4, desktop integration — already satisfied, verified not assumed.** Tray icon
 (`solvy-tray.py` + autostart `.desktop`), launcher entry (`solvionyx-ai.desktop`),

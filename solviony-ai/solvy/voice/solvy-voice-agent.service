@@ -1,0 +1,17 @@
+[Unit]
+Description=Solvy voice agent (local wake-word + speech-to-text)
+After=solvionyx-ai.service
+Wants=solvionyx-ai.service
+
+[Service]
+Type=simple
+# The venv interpreter, not /usr/bin/python3 -- openwakeword/onnxruntime/
+# vosk live only in this venv (see builder_v6_ultra.sh's Milestone 3, Task
+# 3 install block for why they're not in system site-packages).
+ExecStart=/opt/solvionyx-ai/voice-venv/bin/python3 /opt/solvionyx-ai/voice/voice_agent.py
+EnvironmentFile=-/etc/solvionyx/voice.env
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

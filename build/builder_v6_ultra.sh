@@ -393,6 +393,7 @@ while [ \$ATTEMPT -lt \$RETRIES ]; do
     fwupd \
     packagekit gdebi-core flatpak gnome-software-plugin-flatpak \
     python3-secretstorage qrencode \
+    python3-venv python3-pip python3-pyaudio alsa-utils \
     mesa-vulkan-drivers mesa-utils \
     firmware-linux firmware-linux-nonfree firmware-iwlwifi \
     live-boot live-boot-initramfs-tools live-config live-config-systemd \
@@ -1111,19 +1112,77 @@ EOF
 log "✓ Solviony Store purchase helper installed"
 
 ###############################################################################
-# Voice engines -- Milestone 3, Task 3 (NOT this pass; see CLAUDE.md).
+# Voice engines -- Milestone 3, Task 3 (local wake-word + STT, built 2026-09-07)
 ###############################################################################
-# recognize_google()-based, streams audio to Google by default -- left
-# untouched content-wise on purpose, Task 3 replaces these with local
-# wake-word/STT engines. Relocated from solviony-ai/solvy/voice/ (the now-
-# deleted legacy PyQt5 app's directory) to sit alongside the consolidated
-# /opt/solvionyx-ai/ implementation instead, so Task 3 isn't also a path
-# migration on top of an engine replacement.
+# The old recognize_google()-based engines streamed live mic audio to
+# Google by default -- the brief calls this "not negotiable". Replaced with
+# openWakeWord (wake-word) + vosk (STT after wake), both fully local. See
+# CLAUDE.md's Milestone 3 section for the full verification story
+# (including a real ~360MB-vs-~200MB sizing correction the user was asked
+# about before this was built).
 sudo install -d "$CHROOT_DIR/opt/solvionyx-ai/voice"
 for f in "$REPO_ROOT"/solviony-ai/solvy/voice/*.py; do
   [ -f "$f" ] && copy_unix_file "$f" \
     "$CHROOT_DIR/opt/solvionyx-ai/voice/$(basename "$f")" 644
 done
+
+# openwakeword, onnxruntime, and vosk are not packaged in Debian bookworm at
+# all (checked directly against the real Packages index, not assumed) --
+# pip is the only option. Installed into a dedicated venv, not the system
+# Python, since this is the first non-apt-packaged Python dependency in
+# this whole repo and shouldn't set a precedent of polluting system
+# site-packages. --system-site-packages so it can still see the
+# apt-installed python3-pyaudio and python3-gi (for the mic-is-live
+# notification) without a second copy of either.
+log "Creating voice-agent venv (openWakeWord + vosk)"
+sudo chroot "$CHROOT_DIR" /bin/bash -c "
+  python3 -m venv --system-site-packages /opt/solvionyx-ai/voice-venv &&
+  /opt/solvionyx-ai/voice-venv/bin/pip install --quiet --no-deps \
+    'openwakeword==0.4.0' onnxruntime numpy tqdm &&
+  /opt/solvionyx-ai/voice-venv/bin/pip install --quiet vosk
+" 2>&1 || fail "voice-agent venv setup failed"
+
+# Real, verified finding: openwakeword's own __init__.py unconditionally
+# imports a training-only helper (train_custom_verifier) that pulls in
+# scipy + scikit-learn -- 158MB combined -- even though this codebase only
+# ever uses openwakeword.model.Model for inference, never training. Patch
+# out that one dead import rather than installing 158MB of genuinely
+# unused weight; asked the user first (they chose this over shipping the
+# full unmodified dependency chain). Confirmed working with the import
+# removed: Model still loads and predicts correctly with neither scipy nor
+# scikit-learn installed.
+OWW_INIT="$CHROOT_DIR/opt/solvionyx-ai/voice-venv/lib/python3."*"/site-packages/openwakeword/__init__.py"
+for f in $OWW_INIT; do
+  [ -f "$f" ] || continue
+  sudo sed -i '/from openwakeword.custom_verifier_model import train_custom_verifier/d' "$f"
+  sudo sed -i "s/__all__ = \['Model', 'VAD', 'train_custom_verifier'\]/__all__ = ['Model', 'VAD']/" "$f"
+done
+
+# vosk-model-small-en-us-0.15 (~68MB unzipped) -- not pip-installable, vosk
+# only ships the Python bindings + native library. Downloaded at build
+# time from the model's official host, same trust boundary as every other
+# apt/pip source this build already depends on over the network.
+log "Downloading vosk STT model"
+VOSK_MODEL_DIR="$CHROOT_DIR/usr/share/solvionyx/voice-models"
+sudo install -d "$VOSK_MODEL_DIR"
+VOSK_MODEL_ZIP="/tmp/vosk-model-small-en-us-0.15.zip"
+if [ ! -f "$VOSK_MODEL_DIR/vosk-model-small-en-us-0.15/README" ]; then
+  curl -sL -o "$VOSK_MODEL_ZIP" \
+    "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip" \
+    || fail "vosk model download failed"
+  sudo unzip -q -o "$VOSK_MODEL_ZIP" -d "$VOSK_MODEL_DIR" || fail "vosk model unzip failed"
+  rm -f "$VOSK_MODEL_ZIP"
+fi
+log "✓ Voice-agent venv + vosk model installed"
+
+# systemd --user unit, same reasoning as solviony-id-agent and the update
+# agent: needs a real logged-in session's PulseAudio/PipeWire + mic access,
+# never a system service.
+sudo install -d "$CHROOT_DIR/usr/lib/systemd/user"
+copy_unix_file "$REPO_ROOT/solviony-ai/solvy/voice/solvy-voice-agent.service" \
+  "$CHROOT_DIR/usr/lib/systemd/user/solvy-voice-agent.service" 644
+sudo chroot "$CHROOT_DIR" systemctl --global enable solvy-voice-agent.service 2>&1 || true
+log "✓ Solvy voice agent service enabled"
 
 # ===== PHASE 3 START — AI ASSISTANT & BACKGROUND SERVICE =====
 log "Installing Solvionyx AI Assistant (Solvy)"
