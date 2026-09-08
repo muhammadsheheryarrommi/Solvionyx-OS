@@ -1,15 +1,38 @@
 #!/usr/bin/env python3
+import json
 import os
 import sys
 import subprocess
 import platform
 from PyQt5 import QtWidgets, uic
 
+sys.path.insert(0, "/usr/lib/solvionyx")
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 CAPS_DIR = "/usr/lib/solvionyx/desktop-capabilities.d"
 
 STORE_URL = "https://store.solviony.com"
 SUPPORT_URL = "https://solviony.com/support"
+
+
+def solviony_id_status() -> dict:
+    """Shells out to `solviony-id status --json` rather than importing
+    solviony_id directly -- Milestone 2 Task 3's own brief specifies this
+    exact command as the interface, and it keeps this app decoupled from
+    whether solviony_id is even installed (a missing/failing CLI just
+    reads as "not signed in" below, not a crash)."""
+    try:
+        out = subprocess.check_output(
+            ["solviony-id", "status", "--json"], stderr=subprocess.DEVNULL,
+            text=True, timeout=10,
+        )
+        return json.loads(out)
+    except Exception:
+        return {
+            "authenticated": False, "email": None, "name": None,
+            "cloud_connected": False, "secure_storage": False,
+            "device_id": None, "expires_in": 0,
+        }
 
 
 def run_cmd(cmd, silent=False):
@@ -117,6 +140,8 @@ class ControlCenter(QtWidgets.QMainWindow):
 
         self.caps = load_caps()
 
+        self._build_account_group()
+
         # Bind buttons
         self.networkBtn.clicked.connect(self.open_network)
         self.updatesBtn.clicked.connect(self.open_updates)
@@ -156,6 +181,109 @@ class ControlCenter(QtWidgets.QMainWindow):
 
         # Solvy presence
         self.solvyStatusLabel.setText("Installed" if shutil_which("solvy") else "Not installed")
+
+        self.refresh_account()
+
+    # --- Solviony Account (Milestone 2, Task 3) ---------------------------
+
+    def _build_account_group(self):
+        """Built in Python rather than added to ui/main.ui -- this section's
+        content genuinely varies by sign-in state (label text, which
+        buttons show), which is easier to keep correct here than juggling
+        visibility toggles on a bunch of static Designer widgets."""
+        box = QtWidgets.QGroupBox("Solviony Account")
+        layout = QtWidgets.QVBoxLayout()
+
+        self.accountStatusLabel = QtWidgets.QLabel("")
+        self.accountStatusLabel.setWordWrap(True)
+        layout.addWidget(self.accountStatusLabel)
+
+        self.accountCloudLabel = QtWidgets.QLabel("")
+        layout.addWidget(self.accountCloudLabel)
+
+        self.accountNoteLabel = QtWidgets.QLabel("")
+        self.accountNoteLabel.setWordWrap(True)
+        self.accountNoteLabel.setStyleSheet("color: gray; font-size: 11px;")
+        layout.addWidget(self.accountNoteLabel)
+
+        button_row = QtWidgets.QHBoxLayout()
+        self.accountConnectBtn = QtWidgets.QPushButton("Connect Solviony ID")
+        self.accountConnectBtn.clicked.connect(self.connect_account)
+        button_row.addWidget(self.accountConnectBtn)
+
+        # Never "Disconnect account" -- Solviony ID has no revocation
+        # endpoint yet (confirmed in docs/integration-guide.md's Scope &
+        # Known Gaps), so this only ever clears local state. Milestone 2
+        # Task 3 is explicit that the label and a one-line explanation
+        # must say so, not imply a real server-side disconnect.
+        self.accountSignOutBtn = QtWidgets.QPushButton("Sign out on this device")
+        self.accountSignOutBtn.clicked.connect(self.sign_out_account)
+        button_row.addWidget(self.accountSignOutBtn)
+        layout.addLayout(button_row)
+
+        box.setLayout(layout)
+
+        central_layout = self.centralwidget.layout()
+        insert_at = central_layout.indexOf(self.systemGroup) + 1
+        central_layout.insertWidget(insert_at, box)
+
+    def refresh_account(self):
+        status = solviony_id_status()
+
+        if status.get("authenticated"):
+            name = status.get("name") or ""
+            email = status.get("email") or ""
+            who = f"{name} <{email}>" if name and email else (email or name or "your account")
+            self.accountStatusLabel.setText(f"Signed in as {who}")
+            self.accountCloudLabel.setText(
+                "Solviony Cloud: connected" if status.get("cloud_connected")
+                else "Solviony Cloud: not connected"
+            )
+            self.accountNoteLabel.setText(
+                "Signing out here only clears this device's saved sign-in -- it "
+                "does not revoke access anywhere else, since Solviony ID doesn't "
+                "support that yet."
+            )
+            self.accountConnectBtn.setVisible(False)
+            self.accountSignOutBtn.setVisible(True)
+        else:
+            self.accountStatusLabel.setText("Not signed in to Solviony ID.")
+            self.accountCloudLabel.setText("")
+            self.accountNoteLabel.setText(
+                "Connect to sync Solviony Cloud and use the App Store."
+            )
+            self.accountConnectBtn.setVisible(True)
+            self.accountSignOutBtn.setVisible(False)
+
+        if not status.get("secure_storage", True):
+            current = self.accountNoteLabel.text()
+            self.accountNoteLabel.setText(
+                current + " Warning: secure storage isn't reachable right now."
+            )
+
+    def connect_account(self):
+        try:
+            from solviony_id.qt_widgets import run_standalone_sign_in_dialog
+        except ImportError:
+            QtWidgets.QMessageBox.warning(
+                self, "Solviony ID",
+                "Solviony ID isn't available on this system.",
+            )
+            return
+        run_standalone_sign_in_dialog(self)
+        self.refresh_account()
+
+    def sign_out_account(self):
+        reply = QtWidgets.QMessageBox.question(
+            self, "Sign out on this device",
+            "This clears your saved sign-in on this device only. It does not "
+            "sign you out anywhere else, since Solviony ID doesn't support "
+            "remote sign-out yet. Continue?",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+        )
+        if reply == QtWidgets.QMessageBox.Yes:
+            run_cmd(["solviony-id", "logout"])
+            self.refresh_account()
 
     def open_network(self):
         cmd = (self.caps.get("NETWORK_UI") or "").strip()

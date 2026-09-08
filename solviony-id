@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+"""Thin executable wrapper -- installed to /usr/bin/solviony-id, imports the
+package from its installed location at /usr/lib/solvionyx/ (see Milestone 2
+Task 1's install paths)."""
+import sys
+
+sys.path.insert(0, "/usr/lib/solvionyx")
+
+from solviony_id.cli import main
+
+if __name__ == "__main__":
+    sys.exit(main())

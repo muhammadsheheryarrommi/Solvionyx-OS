@@ -1,0 +1,11 @@
+[Unit]
+Description=Solviony ID background token refresh
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -c "import sys; sys.path.insert(0, '/usr/lib/solvionyx'); from solviony_id.agent import run_forever; run_forever()"
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
