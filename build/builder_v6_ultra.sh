@@ -1608,6 +1608,15 @@ sudo install -d "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx"
 sudo cp -a "$BRANDING_SRC/plymouth/." \
   "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx/" 2>/dev/null || true
 
+# The copy above puts the artwork under solvionyx-aurora/, NOT at the theme
+# root, so the script's Image("...") lookups resolved to nothing and the splash
+# rendered as a black screen. Place the logo explicitly at the theme root and
+# fail loudly if it is missing -- a silent black boot splash is worse than a
+# build error.
+sudo install -m 644 "$BRANDING_SRC/plymouth/solvionyx-logo.png" \
+  "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx/logo.png" \
+  || fail "Plymouth logo missing: $BRANDING_SRC/plymouth/solvionyx-logo.png"
+
 ###############################################################################
 # Ensure VALID Plymouth theme (failsafe)
 ###############################################################################
@@ -1624,72 +1633,46 @@ EOF
 
 sudo tee "$CHROOT_DIR/usr/share/plymouth/themes/solvionyx/solvionyx.script" >/dev/null <<'EOF'
 # =====================================================
-# Solvionyx OS Plymouth Script (OEM-grade)
-# Live vs Installer aware progress messaging
+# Solvionyx OS Plymouth Script
+#
+# Deliberately minimal. A script error in Plymouth means NO splash at all --
+# a black screen, which is the exact bug this replaces. So this uses only
+# long-standing, widely supported script API (Window background colours,
+# Image, Sprite, SetOpacity, SetRefreshFunction) and depends on exactly one
+# asset, logo.png, which the builder installs and verifies.
+#
+# The previous version loaded background.png (never present at the theme root)
+# and called Spinner()/KernelCommandLine(), neither of which is standard.
 # =====================================================
 
-# Screen size
-screen_width = Window.GetWidth();
+screen_width  = Window.GetWidth();
 screen_height = Window.GetHeight();
 
-# -----------------------------------------------------
-# Background
-# -----------------------------------------------------
-wallpaper = Image("background.png");
-bg = Sprite(wallpaper);
-bg.SetPosition(
-  (screen_width - wallpaper.GetWidth()) / 2,
-  (screen_height - wallpaper.GetHeight()) / 2
+# Solid black field.
+Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
+Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
+
+# Centred logo.
+logo   = Image("logo.png");
+sprite = Sprite(logo);
+sprite.SetPosition(
+  (screen_width  - logo.GetWidth())  / 2,
+  (screen_height - logo.GetHeight()) / 2
 );
+sprite.SetOpacity(1.0);
 
-# -----------------------------------------------------
-# Spinner
-# -----------------------------------------------------
-spinner = Spinner();
-spinner.SetPosition(
-  screen_width / 2,
-  screen_height * 0.72
-);
-
-# -----------------------------------------------------
-# Detect installer mode (kernel cmdline)
-# -----------------------------------------------------
-cmdline = KernelCommandLine();
-is_installer = false;
-
-for (i = 0; i < cmdline.length; i++) {
-  if (cmdline[i] == "calamares") {
-    is_installer = true;
+# Slow breathing pulse so the screen is visibly alive during a long boot.
+progress = 0;
+fun refresh_callback() {
+  progress++;
+  # 0.65 .. 1.0 sine-free triangle wave, ~2.4s period at 50Hz refresh.
+  phase = progress % 120;
+  if (phase > 60) {
+    phase = 120 - phase;
   }
+  sprite.SetOpacity(0.65 + (phase / 60) * 0.35);
 }
-
-# -----------------------------------------------------
-# Status text
-# -----------------------------------------------------
-font = Font("Sans 16");
-status = Label("", font);
-
-if (is_installer) {
-  status.SetText("Preparing Solvionyx OS installer…");
-} else {
-  status.SetText("Loading Solvionyx OS…");
-}
-
-status.SetPosition(
-  (screen_width - status.GetWidth()) / 2,
-  screen_height * 0.82
-);
-
-# -----------------------------------------------------
-# Progress hook (keeps splash alive)
-# -----------------------------------------------------
-fun progress_callback(p) {
-  if (p > 0.90) {
-    status.SetText("Almost ready…");
-  }
-}
-
-Plymouth.SetUpdateStatusFunction(progress_callback);
+Plymouth.SetRefreshFunction(refresh_callback);
 EOF
 
 ###############################################################################
@@ -1733,6 +1716,33 @@ sudo rm -f "$CHROOT_DIR/usr/share/plymouth/themes/text/debian-logo.png" || true
 sudo rm -f "$CHROOT_DIR/usr/share/pixmaps/debian-logo.png" || true
 sudo rm -f "$CHROOT_DIR/usr/share/pixmaps/debian.png" || true
 sudo rm -f "$CHROOT_DIR/usr/share/gnome-control-center/pixmaps/debian-logo.png" || true
+
+# The Debian swirl still shipped in the GNOME icon theme, so anything asking the
+# icon theme for a distributor mark rendered Debian's.
+sudo find "$CHROOT_DIR/usr/share/icons" -iname '*debian*' -delete 2>/dev/null || true
+
+# Debian's own Plymouth theme -- unused once solvionyx is the default, but it is
+# still selectable and still carries Debian artwork.
+sudo rm -rf "$CHROOT_DIR/usr/share/plymouth/themes/debian-theme" || true
+
+# /etc/motd still greeted every TTY login with "Debian GNU/Linux ...".
+sudo tee "$CHROOT_DIR/etc/motd" >/dev/null <<'MOTDEOF'
+
+Solvionyx OS Aurora
+
+The programs included with Solvionyx OS are free software; the exact
+distribution terms for each program are described in the individual files in
+/usr/share/doc/*/copyright.
+
+Solvionyx OS comes with ABSOLUTELY NO WARRANTY, to the extent permitted by
+applicable law.
+
+MOTDEOF
+
+# NOTE: os-release keeps ID_LIKE=debian deliberately. That field is a
+# machine-readable compatibility hint (Flatpak, package tooling and countless
+# scripts branch on it); it is not user-visible branding, and clearing it breaks
+# software that legitimately needs to know this is a Debian derivative.
 
 ###############################################################################
 # FORCE SYSTEM LOGO (LSB + GNOME + Plymouth fallback)
@@ -2339,6 +2349,56 @@ WantedBy=multi-user.target
 EOL
 
 systemctl enable solvionyx-installer-prep.service 2>/dev/null || true
+
+# live-config component -- the only place with the right ordering guarantees:
+# it runs after live-config has created the live user and before the display
+# manager starts.
+#
+# GNOME's initial-setup wizard kept appearing in installer mode even after its
+# xdg autostart file was deleted, because the real trigger is a systemd USER
+# unit: /usr/lib/systemd/user/gnome-session.target.wants/
+# gnome-initial-setup-first-login.service. Both of its units are gated on
+#   ConditionPathExists=!%E/gnome-initial-setup-done
+# so dropping that marker in the live user's config dir is the supported way to
+# suppress it -- and it is scoped to the LIVE user only. The account Calamares
+# creates has no marker, so the wizard still runs on first boot of the installed
+# system, which is where it belongs.
+mkdir -p /lib/live/config
+cat > /lib/live/config/9000-solvionyx-session <<'LCEOF'
+#!/bin/sh
+# Shape the Solvionyx live session.
+[ -r /lib/live/config.sh ] && . /lib/live/config.sh
+
+LIVE_USERNAME="${LIVE_USERNAME:-liveuser}"
+for _p in $(cat /proc/cmdline 2>/dev/null); do
+	case "${_p}" in
+		live-config.username=*|username=*)
+			LIVE_USERNAME="${_p#*username=}"
+			;;
+	esac
+done
+
+_HOME="$(getent passwd "${LIVE_USERNAME}" 2>/dev/null | cut -d: -f6)"
+[ -n "${_HOME}" ] || _HOME="/home/${LIVE_USERNAME}"
+
+# Suppress GNOME initial setup for the LIVE user only.
+mkdir -p "${_HOME}/.config"
+: > "${_HOME}/.config/gnome-initial-setup-done"
+chown -R "${LIVE_USERNAME}":"${LIVE_USERNAME}" "${_HOME}/.config" 2>/dev/null || true
+
+# Installer-only mode: Calamares and nothing else.
+if grep -q "systemd.unit=solvionyx-installer.target" /proc/cmdline 2>/dev/null; then
+	rm -f /etc/xdg/autostart/solvionyx-welcome.desktop \
+	      /etc/xdg/autostart/solvy-onboarding.desktop \
+	      /etc/xdg/autostart/solvy-tray.desktop \
+	      /etc/xdg/autostart/solvionyx-login-sound.desktop \
+	      /etc/xdg/autostart/gnome-initial-setup-copy-worker.desktop \
+	      /etc/xdg/autostart/gnome-initial-setup-first-login.desktop
+fi
+
+exit 0
+LCEOF
+chmod +x /lib/live/config/9000-solvionyx-session
 
 # CRITICAL: Configure GDM autologin at boot based on boot mode
 cat > /usr/local/bin/solvionyx-gdm-config <<'EOL'
