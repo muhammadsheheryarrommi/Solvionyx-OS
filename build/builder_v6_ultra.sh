@@ -371,6 +371,7 @@ while [ \$ATTEMPT -lt \$RETRIES ]; do
     unattended-upgrades \
     apt-listchanges \
     fwupd \
+    packagekit gdebi-core flatpak gnome-software-plugin-flatpak \
     mesa-vulkan-drivers mesa-utils \
     firmware-linux firmware-linux-nonfree firmware-iwlwifi \
     live-boot live-boot-initramfs-tools live-config live-config-systemd \
