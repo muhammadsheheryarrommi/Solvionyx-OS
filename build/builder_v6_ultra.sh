@@ -1989,6 +1989,7 @@ strings:
   productName: "Solvionyx OS"
   version: "Aurora"
   shortVersion: "Aurora"
+  bootloaderEntryName: "Solvionyx OS"
 images:
   productLogo: "logo.png"
   productIcon: "logo.png"
