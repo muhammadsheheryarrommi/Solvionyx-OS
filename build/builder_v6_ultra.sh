@@ -159,13 +159,22 @@ chroot_sh() {
 ###############################################################################
 ensure_host_deps() {
   local missing=()
-  for c in sudo debootstrap mksquashfs xorriso objcopy mkfs.fat dd sha256sum xz; do
+  # Real bug found and fixed here, 2026-09-07 (Milestone 7, Issue 3 stability
+  # sweep): this list checked for debootstrap, but the chroot-creation step
+  # below actually calls mmdebstrap (a WSL2-reliability workaround, see that
+  # section's own comment) -- mmdebstrap was never checked for or installed
+  # by this function, so a fresh build host without it already present
+  # would pass this check silently and then fail minutes later with
+  # "mmdebstrap: command not found". Reproduced directly: a clean Lima VM
+  # clone had debootstrap but not mmdebstrap, and hit exactly this failure
+  # before this fix.
+  for c in sudo debootstrap mmdebstrap mksquashfs xorriso objcopy mkfs.fat dd sha256sum xz; do
     need_cmd "$c" || missing+=("$c")
   done
   if (( ${#missing[@]} > 0 )); then
     sudo apt-get update
     sudo apt-get install -y \
-      debootstrap squashfs-tools xorriso binutils dosfstools coreutils xz-utils \
+      debootstrap mmdebstrap squashfs-tools xorriso binutils dosfstools coreutils xz-utils \
       gawk sed grep findutils
   fi
 
