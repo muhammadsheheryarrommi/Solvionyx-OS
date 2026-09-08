@@ -1717,8 +1717,11 @@ update-alternatives --install \
 update-alternatives --set default.plymouth \
   /usr/share/plymouth/themes/solvionyx/solvionyx.plymouth || true
 
-# Ensure plymouth hooks are embedded
-update-initramfs -u
+# Ensure plymouth hooks are embedded.
+# -k all matters: without it update-initramfs only rebuilds the NEWEST kernel,
+# so the Solvionyx theme landed in 6.1.0-52's initrd while the ISO shipped
+# 6.1.0-50's -- which still had Debian's theme, hence the "debian 12" splash.
+update-initramfs -u -k all
 
 EOF
 
@@ -2285,6 +2288,58 @@ Requires=graphical.target
 After=graphical.target
 EOL
 
+# Installer mode must show the INSTALLER, nothing else.
+#
+# The target above only pulls in graphical.target, so installer mode used to
+# start a full GNOME session: the Welcome app, GNOME's "Connect Your Online
+# Accounts" and Calamares all autostarted together and the session landed on
+# the Activities overview instead of the installer. Strip every non-installer
+# autostart before the display manager starts.
+#
+# This runs unconditionally and decides for itself from /proc/cmdline, so
+# ordering is plain multi-user.target -> gdm and the installed system (which
+# never carries that cmdline) keeps its Welcome-app autostart intact.
+cat > /usr/local/bin/solvionyx-installer-prep <<'EOL'
+#!/bin/bash
+# Suppress non-installer autostarts when booted in installer-only mode.
+grep -q "systemd.unit=solvionyx-installer.target" /proc/cmdline 2>/dev/null || exit 0
+
+for f in \
+  /etc/xdg/autostart/solvionyx-welcome.desktop \
+  /etc/xdg/autostart/solvy-onboarding.desktop \
+  /etc/xdg/autostart/solvy-tray.desktop \
+  /etc/xdg/autostart/solvionyx-login-sound.desktop \
+  /etc/xdg/autostart/gnome-initial-setup-first-login.desktop \
+  /etc/xdg/autostart/gnome-welcome-tour.desktop
+do
+  [ -e "$f" ] && rm -f "$f"
+done
+
+# Anything else GNOME ships that opens a first-run wizard.
+rm -f /etc/xdg/autostart/gnome-initial-setup*.desktop 2>/dev/null || true
+rm -f /usr/share/applications/gnome-initial-setup.desktop 2>/dev/null || true
+
+exit 0
+EOL
+chmod +x /usr/local/bin/solvionyx-installer-prep
+
+cat > /etc/systemd/system/solvionyx-installer-prep.service <<'EOL'
+[Unit]
+Description=Prepare installer-only session (suppress non-installer autostarts)
+Before=gdm.service display-manager.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/solvionyx-installer-prep
+
+[Install]
+WantedBy=multi-user.target
+EOL
+
+systemctl enable solvionyx-installer-prep.service 2>/dev/null || true
+
 # CRITICAL: Configure GDM autologin at boot based on boot mode
 cat > /usr/local/bin/solvionyx-gdm-config <<'EOL'
 #!/bin/bash
@@ -2538,23 +2593,26 @@ EOF
 ###############################################################################
 # KERNEL + INITRD (copy into ISO live dir)
 ###############################################################################
-VMLINUX="$(ls "$CHROOT_DIR"/boot/vmlinuz-* 2>/dev/null | head -n1 || true)"
-INITRD="$(ls "$CHROOT_DIR"/boot/initrd.img-* 2>/dev/null | head -n1 || true)"
+# Pick the NEWEST kernel, not the alphabetically-first one. `head -n1` selected
+# 6.1.0-50 even though linux-image-amd64 targets 6.1.0-52, and globbing the
+# initrd independently meant the kernel/initrd pair could drift apart.
+VMLINUX="$(ls "$CHROOT_DIR"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -n1 || true)"
 [ -n "$VMLINUX" ] || fail "Kernel image not found in chroot"
+KERNEL_VER="${VMLINUX##*/vmlinuz-}"
+# Derive the initrd from that exact version so the two can never mismatch.
+INITRD="$CHROOT_DIR/boot/initrd.img-$KERNEL_VER"
+[ -f "$INITRD" ] || INITRD=""
 
 # Generate initrd if not present (chroot environment doesn't auto-generate)
 if [ -z "$INITRD" ]; then
-  log "Initrd not found, generating manually..."
-  KERNEL_VER="${VMLINUX##*/vmlinuz-}"
-  log "Generating initrd for kernel $KERNEL_VER"
+  log "Initrd not found for $KERNEL_VER, generating manually..."
   sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive mkinitramfs -o /boot/initrd.img-$KERNEL_VER $KERNEL_VER" || fail "Failed to generate initrd"
-  INITRD="$(ls "$CHROOT_DIR"/boot/initrd.img-* 2>/dev/null | head -n1 || true)"
+  INITRD="$CHROOT_DIR/boot/initrd.img-$KERNEL_VER"
 fi
 
-[ -n "$INITRD"  ] || fail "Initrd image not found in chroot after generation attempt"
+[ -f "$INITRD" ] || fail "Initrd image not found in chroot after generation attempt"
 
-KERNEL_VER="${VMLINUX##*/vmlinuz-}"
-log "Detected kernel version: $KERNEL_VER"  
+log "Shipping kernel $KERNEL_VER with its matching initrd"
 
 cp "$VMLINUX" "$LIVE_DIR/vmlinuz"
 cp "$INITRD" "$LIVE_DIR/initrd.img"
