@@ -18,6 +18,11 @@ VM type:   vz, x86_64, 4 CPU, 8 GiB RAM, 80 GiB sparse disk
 VM dir:    ~/.lima/solvionyx-build/
 ```
 
+There is also a **UTM** VM on this Mac (`~/Library/Containers/com.utmapp.UTM/
+Data/Documents/Linux.utm`). It is **not** the build VM — it is powered off, was
+last modified 2026-07-05, and contains no build artifacts. Do not go looking for
+the build there. The build VM is the Lima one above.
+
 macOS has no `losetup`, no `debootstrap`, and no bind mounts, so any build
 command must be run *inside* that VM. The repo is visible inside the VM at
 `/Users/reese/Developer/Solvionyx-OS` — but **read-only** (`lima.yaml` has
@@ -216,6 +221,9 @@ freshly generated and injected from CI secrets. `secureboot/` holds only
 Nothing needed force-unmounting. The bind mounts (`/dev`, `/dev/pts`, `/proc`,
 `/sys` under `$CHROOT_DIR`) existed only inside the guest kernel and ceased to
 exist when the VM was killed at 00:10.
+
+The UTM VM was also checked and was powered off throughout (no UTM/QEMU
+process running), so it held no mounts either.
 
 Verified **on the Mac**: `mount | grep -c -i chroot` = **0**,
 `mount | grep -c -i solvionyx` = **0**, `hdiutil info` lists **no attached
