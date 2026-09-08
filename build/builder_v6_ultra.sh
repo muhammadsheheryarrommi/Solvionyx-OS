@@ -178,6 +178,25 @@ ensure_host_deps() {
       gawk sed grep findutils
   fi
 
+  # Second real bug found in the same sweep: the bootstrap step below has
+  # called `mmdebstrap --keyring=/usr/share/keyrings/debian-archive-keyring.gpg`
+  # for as long as this script has had that line, right after a comment
+  # reading "Install debian keyring for GPG verification" -- but no install
+  # command for that keyring ever followed the comment. On a Debian-based
+  # build host the file already exists as part of the base OS, masking the
+  # gap; on any non-Debian host (confirmed by reproducing this directly on
+  # an Ubuntu 24.04 host, which ships only ubuntu-archive-keyring.gpg) the
+  # build fails immediately with "keyring ... does not exist". Fixed at the
+  # actual point of use, not just here, since installing it only fixes it
+  # for hosts that already have apt configured with it as a real package
+  # (true for both Debian and Ubuntu, confirmed -- it's in Ubuntu's
+  # universe component).
+  if [ ! -f /usr/share/keyrings/debian-archive-keyring.gpg ]; then
+    sudo apt-get update
+    sudo apt-get install -y debian-archive-keyring \
+      || fail "debian-archive-keyring is required to bootstrap a Debian chroot via mmdebstrap and could not be installed"
+  fi
+
   # secureboot tools optional
   if ! need_cmd sbsign; then
     sudo apt-get update
@@ -219,7 +238,8 @@ log "Bootstrapping Debian ${DEBIAN_SUITE}"
 log "Creating Debian base system with mmdebstrap..."
 sudo mkdir -p "$CHROOT_DIR"
 
-# Install debian keyring for GPG verification
+# debian-archive-keyring (installed by ensure_host_deps if missing) provides
+# the --keyring path mmdebstrap uses below to verify the bookworm repo.
 export DEBIAN_FRONTEND=noninteractive
 
 # Use mmdebstrap to create chroot directory directly
