@@ -20,6 +20,23 @@ export GIT_TERMINAL_PROMPT=0
 ###############################################################################
 log()  { echo "[BUILD] $*"; }
 fail() { echo "[ERROR] $*" >&2; exit 1; }
+
+# Copies a file into the chroot, fixing CRLF line endings on the way
+# (critical for shebang lines -- "#!/bin/bash\r" fails with "bad
+# interpreter"). Moved here from much further down in this script: it used
+# to be defined right before Phase 3's AI install block, which happened to
+# work only because every OTHER call site was also below that point. The
+# Solviony ID and Solvy install blocks (Milestone 2 / Prompt A) both call
+# this earlier in the script than that, which a bash function must not do
+# -- defining it here, before every call site, is the actual fix rather
+# than another coincidental ordering.
+copy_unix_file() {
+  local src="$1"
+  local dst="$2"
+  local mode="$3"
+  sed 's/\r$//' "$src" | sudo tee "$dst" >/dev/null
+  sudo chmod "$mode" "$dst"
+}
 need_cmd() { command -v "$1" >/dev/null 2>&1; }
 
 ###############################################################################
@@ -926,45 +943,19 @@ sudo chroot "$CHROOT_DIR" systemctl --global enable solviony-id-agent.service 2>
 log "✓ Solviony ID installed"
 
 ###############################################################################
-# SOLVY (legacy PyQt5 assistant) — canonical path /usr/share/solvionyx/solvy/
+# Voice engines -- Milestone 3, Task 3 (NOT this pass; see CLAUDE.md).
 ###############################################################################
-# This was previously never installed at all (solvy.desktop pointed at
-# /usr/share/solvionyx/solvy/solvy.py, but nothing created that path -- see
-# CLAUDE.md's recon). onboarding/ and runtime/ are deliberately excluded
-# here: neither is referenced by anything in this script, and whether they
-# ship at all is a separate dead-code decision, not a path fix.
-log "Installing Solvy (legacy PyQt5 assistant)"
-SOLVY_SRC="$REPO_ROOT/solviony-ai/solvy"
-sudo install -d "$CHROOT_DIR/usr/share/solvionyx/solvy"
-sudo install -d "$CHROOT_DIR/usr/share/solvionyx/solvy/ui/icons"
-sudo install -d "$CHROOT_DIR/usr/share/solvionyx/solvy/voice"
-
-if [ -f "$SOLVY_SRC/solvy.py" ]; then
-  copy_unix_file "$SOLVY_SRC/solvy.py" \
-    "$CHROOT_DIR/usr/share/solvionyx/solvy/solvy.py" 755
-  copy_unix_file "$SOLVY_SRC/__init__.py" \
-    "$CHROOT_DIR/usr/share/solvionyx/solvy/__init__.py" 644
-  copy_unix_file "$SOLVY_SRC/solvy-config.json" \
-    "$CHROOT_DIR/usr/share/solvionyx/solvy/solvy-config.json" 644
-  for f in "$SOLVY_SRC"/ui/*.ui "$SOLVY_SRC"/ui/*.qss; do
-    [ -f "$f" ] && copy_unix_file "$f" \
-      "$CHROOT_DIR/usr/share/solvionyx/solvy/ui/$(basename "$f")" 644
-  done
-  for f in "$SOLVY_SRC"/ui/icons/*.svg; do
-    [ -f "$f" ] && copy_unix_file "$f" \
-      "$CHROOT_DIR/usr/share/solvionyx/solvy/ui/icons/$(basename "$f")" 644
-  done
-  for f in "$SOLVY_SRC"/voice/*.py; do
-    [ -f "$f" ] && copy_unix_file "$f" \
-      "$CHROOT_DIR/usr/share/solvionyx/solvy/voice/$(basename "$f")" 644
-  done
-  sudo install -d "$CHROOT_DIR/usr/share/applications"
-  copy_unix_file "$SOLVY_SRC/solvy.desktop" \
-    "$CHROOT_DIR/usr/share/applications/solvy.desktop" 644
-  log "✓ Solvy (legacy) installed to /usr/share/solvionyx/solvy/"
-else
-  log "✗ WARNING: solvy.py not found at $SOLVY_SRC"
-fi
+# recognize_google()-based, streams audio to Google by default -- left
+# untouched content-wise on purpose, Task 3 replaces these with local
+# wake-word/STT engines. Relocated from solviony-ai/solvy/voice/ (the now-
+# deleted legacy PyQt5 app's directory) to sit alongside the consolidated
+# /opt/solvionyx-ai/ implementation instead, so Task 3 isn't also a path
+# migration on top of an engine replacement.
+sudo install -d "$CHROOT_DIR/opt/solvionyx-ai/voice"
+for f in "$REPO_ROOT"/solviony-ai/solvy/voice/*.py; do
+  [ -f "$f" ] && copy_unix_file "$f" \
+    "$CHROOT_DIR/opt/solvionyx-ai/voice/$(basename "$f")" 644
+done
 
 # ===== PHASE 3 START — AI ASSISTANT & BACKGROUND SERVICE =====
 log "Installing Solvionyx AI Assistant (Solvy)"
@@ -976,15 +967,8 @@ sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get i
 sudo install -d "$CHROOT_DIR/opt/solvionyx-ai"
 sudo install -d "$CHROOT_DIR/etc/solvionyx"
 
-# Helper function to copy and fix line endings (CRLF → LF)
-copy_unix_file() {
-  local src="$1"
-  local dst="$2"
-  local mode="$3"
-  # Convert Windows line endings to Unix (CRITICAL for shebang lines)
-  sed 's/\r$//' "$src" | sudo tee "$dst" >/dev/null
-  sudo chmod "$mode" "$dst"
-}
+# copy_unix_file() is now defined near the top of this script (line ~24),
+# not here -- see that definition's comment for why.
 
 # Core AI service files
 if [ -f "$REPO_ROOT/solviony-ai/ai_service.py" ]; then
@@ -1041,6 +1025,15 @@ else
   log "✗ WARNING: ai.env not found"
 fi
 
+# Dedicated system user for the AI service -- Milestone 3, Task 1. No
+# shell, no home: this unit only ever needs to listen on 127.0.0.1:8765
+# and call out to OpenAI/Gemini, nothing that needs a login shell or a
+# home directory to write into.
+sudo chroot "$CHROOT_DIR" /bin/bash -c "
+  id -u solvionyx-ai >/dev/null 2>&1 || \
+  useradd --system --no-create-home --shell /usr/sbin/nologin solvionyx-ai
+" || true
+
 # Install systemd service
 if [ -f "$REPO_ROOT/solviony-ai/solvionyx-ai.service" ]; then
   copy_unix_file "$REPO_ROOT/solviony-ai/solvionyx-ai.service" "$CHROOT_DIR/etc/systemd/system/solvionyx-ai.service" 644
@@ -1065,6 +1058,43 @@ if [ -f "$REPO_ROOT/solviony-ai/solvy-tray.desktop" ]; then
   log "✓ Tray autostart installed (line endings fixed)"
 else
   log "✗ WARNING: solvy-tray.desktop not found"
+fi
+
+# First-run AI provider key setup -- Milestone 3, Task 1. Previously
+# never installed at all (zero references anywhere in this script), and
+# its own trigger flag was never created either (fixed in apply-setup
+# above) -- doubly inert. Repurposed onto the unified /etc/solvionyx/ai.env
+# path ai_service.py already reads, via a pkexec-invoked helper rather
+# than writing the system-wide file directly (this dialog runs as the
+# regular logged-in user, which was never able to write to /etc/solvionyx/
+# or remove files under /etc/xdg/autostart/ -- the same privilege gap
+# apply-setup already solves for OOBE proper, mirrored here).
+ONBOARDING_SRC="$REPO_ROOT/solviony-ai/solvy/onboarding"
+if [ -f "$ONBOARDING_SRC/solvy-onboarding.py" ]; then
+  sudo install -d "$CHROOT_DIR/usr/libexec/solvionyx-ai"
+  copy_unix_file "$REPO_ROOT/solviony-ai/solvy-ai-set-keys" \
+    "$CHROOT_DIR/usr/libexec/solvionyx-ai/set-keys" 755
+
+  copy_unix_file "$ONBOARDING_SRC/solvy-onboarding.py" \
+    "$CHROOT_DIR/usr/libexec/solvionyx-ai/solvy-onboarding.py" 755
+  copy_unix_file "$ONBOARDING_SRC/solvy-onboarding.desktop" \
+    "$CHROOT_DIR/etc/xdg/autostart/solvy-onboarding.desktop" 644
+
+  sudo install -d "$CHROOT_DIR/etc/polkit-1/rules.d"
+  sudo tee "$CHROOT_DIR/etc/polkit-1/rules.d/49-solvionyx-ai.rules" >/dev/null <<'EOF'
+polkit.addRule(function(action, subject) {
+  if (action.id == "org.freedesktop.policykit.exec" &&
+      subject.isActive && subject.local) {
+    var cmd = action.lookup("command_line");
+    if (cmd && cmd.indexOf("/usr/libexec/solvionyx-ai/set-keys") !== -1) {
+      return polkit.Result.YES;
+    }
+  }
+});
+EOF
+  log "✓ Solvy AI onboarding installed"
+else
+  log "✗ WARNING: solvy-onboarding.py not found at $ONBOARDING_SRC"
 fi
 
 # Enable service
@@ -1519,6 +1549,12 @@ fi
 
 mkdir -p /var/lib/solvionyx
 touch "$MARKER"
+# Milestone 3: nothing previously created this, which meant
+# solvy-onboarding.py's own trigger condition could never be true and the
+# AI-provider setup dialog was permanently inert regardless of whether it
+# was installed or autostarted. Touched here so it appears exactly once,
+# on the first real login right after account creation.
+touch /var/lib/solvionyx/first-boot
 
 rm -f "$ENABLE_MARKER" "$OEM_USER_FILE" || true
 systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true

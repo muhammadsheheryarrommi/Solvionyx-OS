@@ -1,0 +1,34 @@
+#!/bin/bash
+# Privileged helper for solvy-onboarding.py, invoked via pkexec (see
+# etc/polkit-1/rules.d/49-solvionyx-ai.rules).
+#
+# Reads the new /etc/solvionyx/ai.env content from STDIN, never argv --
+# API keys must never appear in a process listing (`ps aux`,
+# /proc/<pid>/cmdline are visible to every local user while a process is
+# running). Also does the first-boot cleanup onboarding.py used to attempt
+# directly, which never actually worked running as a regular user: both
+# /etc/xdg/autostart/solvy-onboarding.desktop and the first-boot flag live
+# under root-owned paths.
+#
+# Milestone 3, Task 1: this replaces the old per-key-file scheme
+# (/etc/solvionyx/ai/keys/{openai,gemini}.key, written by the now-deleted
+# solvy-env.sh's reader) with the single .env path ai_service.py already
+# uses -- "unify API key storage on ONE path".
+set -euo pipefail
+
+FIRST_BOOT_FLAG="/var/lib/solvionyx/first-boot"
+AUTOSTART_FILE="/etc/xdg/autostart/solvy-onboarding.desktop"
+ENV_FILE="/etc/solvionyx/ai.env"
+
+# --skip: cleanup only, no key material follows on stdin (the "Skip" button
+# never had a way to do even its own cleanup before this, since both paths
+# above are root-owned).
+if [ "${1:-}" != "--skip" ]; then
+  mkdir -p /etc/solvionyx
+  cat > "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+  chown root:root "$ENV_FILE"
+  systemctl restart solvionyx-ai.service 2>/dev/null || true
+fi
+
+rm -f "$FIRST_BOOT_FLAG" "$AUTOSTART_FILE"

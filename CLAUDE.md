@@ -297,7 +297,7 @@ Confirmed via `git grep` across `.py`/`.sh`/`.conf`/`.desktop`: zero references 
 |---|---|---|
 | 1 | Aurora UI reskin | Plymouth/GRUB/Calamares/gschema present. No GDM theme, lock screen, GTK theme, or icon theme found. |
 | 2 | Solviony ID + Cloud | **Built, 2026-09-07 — see "Milestone 2" section below.** The `solviony-id/` library the brief assumed already existed (with 16 passing tests) does not exist anywhere in this repo or any repo under Moonbridgesystems/solviony -- confirmed by direct search before writing anything, per this repo's own Prompt-0 discipline. Built from scratch against docs/integration-guide.md's verified API instead. |
-| 3 | Solvy AI upgrade | Exists in two forms: old PyQt5 (`solviony-ai/solvy/`, hardcoded replies, duplicated byte-for-byte in `tools/solvy/`) and new Phase 2/3 pieces (`solviony-ai/ai_*.py`, `solvy-*.py`, real LLM calls, correctly wired to `/opt/solvionyx-ai/`). Consolidate onto the latter. |
+| 3 | Solvy AI upgrade | **Tasks 1, 2, 4 done, 2026-09-07 — see "Milestone 3" section below.** Task 3 (voice/wake-word) deliberately not started; it runs in a later build cycle per the brief's own ordering. |
 | 4 | App Store + Labs | `gnome-software` installs; no AppStream dconf override, no packagekit backend for it to actually install anything with. |
 | 5 | Update framework | `unattended-upgrades`/`fwupd` present. No UI, notifications, or history found. |
 | 6 | Gaming Edition | **0%.** No Steam, OBS, Proton, or i386. |
@@ -365,6 +365,83 @@ opens, and that's the pattern anything else should follow, not a new mechanism.
 **Not done:** Milestone 4's `/api/labs/*` JSON endpoints are still unverified against
 the real backend (see below) -- `solviony-id token` is ready for whatever consumes it
 once that's confirmed live.
+
+---
+
+## Milestone 3 — Solvy AI (Tasks 1, 2, 4 built 2026-09-07; Task 3 not started)
+
+**Task 1, consolidation — done.** Deleted the old PyQt5 implementation entirely:
+`solviony-ai/solvy/{solvy.py,solvy.desktop,solvy-config.json,__init__.py,ui/}` and
+`runtime/solvy-env.sh` (hardcoded string replies; confirmed byte-identical to the
+already-deleted `tools/solvy/` duplicate). Also found and deleted a second, unrelated
+leftover: `solviony-ai/solvy/solviony-ai/solvy/...` -- a nested, fully unreferenced
+duplicate directory tree, unrelated to the Solvy consolidation itself but found while in
+there. `voice/` (wake-word/STT engines) relocated to `/opt/solvionyx-ai/voice/` rather
+than deleted -- Task 3 replaces their *content*, not this pass.
+
+Kept and fixed:
+- `solvionyx-ai.service` ran `User=root`. Now runs as a dedicated `solvionyx-ai` system
+  user (`useradd --system --no-create-home --shell /usr/sbin/nologin`, added to the
+  builder), with `ProtectSystem=strict`/`ProtectHome=true` added alongside the hardening
+  that was already there. `EnvironmentFile=/etc/solvionyx/ai.env` still works unchanged
+  -- systemd's manager (root) reads that file before dropping to `User=`, so the new
+  unprivileged user never needs read access to it.
+- **Real, previously-undiscovered bug found while extracting `copy_unix_file()`'s
+  usage:** the Solviony ID and Solvy install blocks (both new, this milestone and the
+  last) called `copy_unix_file()` earlier in `builder_v6_ultra.sh` than its own
+  definition -- bash cannot call a function before the interpreter has executed its
+  `name() { ... }` statement. This would have failed the build the moment either block
+  ran. Fixed by moving the definition to the top of the script, alongside `log()`/`fail()`.
+- API key storage unified onto the single `/etc/solvionyx/ai.env` path `ai_service.py`
+  already used (previously also `/etc/solvionyx/ai/keys/{openai,gemini}.key`, read by
+  the now-deleted `solvy-env.sh`). `solvy-onboarding.py` (a real, working 95-line GTK
+  dialog -- deliberately left alone during the earlier dead-code pass specifically
+  pending this decision) is kept and repurposed onto the new path, via a new pkexec
+  helper: `solviony-ai/solvy-ai-set-keys`, authorized by a new polkit rule
+  (`49-solvionyx-ai.rules`, mirroring the existing `49-solvionyx-oobe.rules` pattern).
+  Keys are piped over stdin, never passed as argv, so they never appear in `ps aux` /
+  `/proc/<pid>/cmdline` while pkexec runs. **This dialog was doubly inert before this
+  fix**, independent of the key-path question: (a) it ran as the regular logged-in user
+  and tried to write directly to root-owned `/etc/solvionyx/` and remove a file under
+  root-owned `/etc/xdg/autostart/` -- neither ever actually worked; (b) nothing anywhere
+  in this repo ever created `/var/lib/solvionyx/first-boot`, the flag this dialog's own
+  `main()` requires to do anything at all. Fixed (b) by having `apply-setup` (OOBE) touch
+  that flag right after account creation, alongside its own completion marker.
+
+**Task 2, assistant quality — done**, all in `ai_service.py` (11 new tests,
+`solviony-ai/test_ai_service.py`):
+- Conversation history added (`ConversationHistory`, bounded to the last 10 turns) --
+  there was none. One shared history per service process, not per-client: every
+  consumer (CLI/GUI/tray/quick-dialog) already talks to the same local service with no
+  way to distinguish callers, so a per-session store would need infrastructure nothing
+  here has.
+- Model `gpt-3.5-turbo` -> `gpt-4o-mini`; `max_tokens` 150 -> 1024.
+- Network-readiness check no longer pings `google.com` -- checks `solviony.com` instead.
+- Added a system prompt establishing OS identity ("You are Solvy... running on
+  Solvionyx OS..."), included on every OpenAI/Gemini call.
+- **OpenAI -> Gemini fallback: verified already correct, not changed.** The brief
+  described this as falling back "on failure, not just on missing key" -- read the
+  actual code: `query_openai()` already catches every exception and returns `None`
+  regardless of cause (bad key, rate limit, malformed response, network failure), and
+  `process_query()` already falls through to Gemini on that `None`, not on key absence.
+  Confirmed with a test that forces an OpenAI network error and asserts Gemini still
+  gets called. Not fixing something that already works would have been the actual
+  mistake here.
+
+**Task 3, voice — not started.** `wakeword_engine.py`/`stt_engine.py` (now at
+`/opt/solvionyx-ai/voice/`) are unchanged and still stream audio to `recognize_google()`
+by default. Per the brief's own build-cycle ordering, this runs later, paired with the
+Gaming Edition milestone, not alongside Tasks 1/2/4.
+
+**Task 4, desktop integration — already satisfied, verified not assumed.** Tray icon
+(`solvy-tray.py` + autostart `.desktop`), launcher entry (`solvionyx-ai.desktop`),
+background service (`solvionyx-ai.service`), and the quick-ask dialog
+(`solvy-quick.py`) all already existed and correctly reference each other's real
+install paths -- no new code needed. Directly verified the "never execute LLM-generated
+shell commands" requirement rather than assuming it: grepped every Solvy-adjacent file
+for `subprocess`/`os.system`/`eval`/`exec` -- the only two calls found
+(`solvy-tray.py` launching `solvy-quick.py`/`ai_launcher.py`) use fixed argument lists
+with no shell interpretation and no AI-response content anywhere near them.
 
 ---
 

@@ -5,18 +5,31 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=root
+# Milestone 3, Task 1: was User=root -- this is a network-facing service
+# (OpenAI/Gemini calls) listening on 127.0.0.1:8765. The solvionyx-ai
+# system user is created by the builder (useradd --system --no-create-home
+# --shell /usr/sbin/nologin) specifically for this unit. EnvironmentFile=
+# is read by systemd itself (the manager, running as root) before it drops
+# privileges to User=, so this user never needs read access to
+# /etc/solvionyx/ai.env directly -- it stays root:root 600.
+User=solvionyx-ai
+Group=solvionyx-ai
 WorkingDirectory=/opt/solvionyx-ai
-EnvironmentFile=/etc/solvionyx/ai.env
+EnvironmentFile=-/etc/solvionyx/ai.env
 ExecStart=/usr/bin/python3 /opt/solvionyx-ai/ai_service.py
 Restart=always
 RestartSec=10
 StandardOutput=journal
 StandardError=journal
 
-# Security hardening
+# Security hardening -- comparable to solviony-id-agent.service's own
+# posture (that one's a user unit and never runs as root by construction;
+# this is the system-unit equivalent of the same principle).
 NoNewPrivileges=true
 PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/solvionyx-ai
 
 [Install]
 WantedBy=multi-user.target

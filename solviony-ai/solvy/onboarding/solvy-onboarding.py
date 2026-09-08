@@ -1,13 +1,23 @@
 #!/usr/bin/env python3
+"""First-run Solvy AI provider setup. Appears once, right after account
+creation (apply-setup touches FIRST_BOOT_FLAG) -- see this dialog's own
+.desktop file and Milestone 3's install block in build/builder_v6_ultra.sh.
+
+Milestone 3, Task 1: writes to the single /etc/solvionyx/ai.env path
+ai_service.py reads, via the solvy-ai-set-keys pkexec helper -- writing
+that file (or removing this dialog's own autostart entry / the first-boot
+flag) directly was never actually possible running as a regular user; both
+live under root-owned paths. The old per-key-file scheme this dialog used
+to write to (/etc/solvionyx/ai/keys/*.key, read by the now-deleted
+solvy-env.sh) had the exact same unfixed privilege gap.
+"""
 import os
-import stat
+import subprocess
 from gi.repository import Gtk
 
 FIRST_BOOT_FLAG = "/var/lib/solvionyx/first-boot"
-KEY_DIR = "/etc/solvionyx/ai/keys"
-OPENAI_KEY_FILE = os.path.join(KEY_DIR, "openai.key")
-GEMINI_KEY_FILE = os.path.join(KEY_DIR, "gemini.key")
-AUTOSTART_FILE = "/etc/xdg/autostart/solvy-onboarding.desktop"
+SET_KEYS_HELPER = "/usr/libexec/solvionyx-ai/set-keys"
+
 
 class SolvyOnboarding(Gtk.Window):
     def __init__(self):
@@ -39,6 +49,9 @@ class SolvyOnboarding(Gtk.Window):
         self.gemini_entry.set_visibility(False)
         self.gemini_entry.set_placeholder_text("Google Gemini API Key")
 
+        self.error_label = Gtk.Label(label="")
+        self.error_label.set_xalign(0)
+
         save_button = Gtk.Button(label="Save and Continue")
         save_button.connect("clicked", self.on_save)
 
@@ -54,33 +67,44 @@ class SolvyOnboarding(Gtk.Window):
         grid.attach(Gtk.Label(label="Gemini"), 0, 3, 1, 1)
         grid.attach(self.gemini_entry, 1, 3, 1, 1)
 
-        grid.attach(save_button, 0, 4, 1, 1)
-        grid.attach(skip_button, 1, 4, 1, 1)
-
-    def write_key(self, path, value):
-        if not value:
-            return
-        os.makedirs(KEY_DIR, exist_ok=True)
-        with open(path, "w") as f:
-            f.write(value.strip())
-        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
-
-    def cleanup(self):
-        for path in (FIRST_BOOT_FLAG, AUTOSTART_FILE):
-            try:
-                os.remove(path)
-            except FileNotFoundError:
-                pass
+        grid.attach(self.error_label, 0, 4, 2, 1)
+        grid.attach(save_button, 0, 5, 1, 1)
+        grid.attach(skip_button, 1, 5, 1, 1)
 
     def on_save(self, _):
-        self.write_key(OPENAI_KEY_FILE, self.openai_entry.get_text())
-        self.write_key(GEMINI_KEY_FILE, self.gemini_entry.get_text())
-        self.cleanup()
+        openai_key = self.openai_entry.get_text().strip()
+        gemini_key = self.gemini_entry.get_text().strip()
+
+        env_lines = []
+        if openai_key:
+            env_lines.append(f"OPENAI_API_KEY={openai_key}\n")
+        if gemini_key:
+            env_lines.append(f"GEMINI_API_KEY={gemini_key}\n")
+
+        try:
+            # input= pipes the env content over stdin -- never argv, so
+            # keys never appear in a process listing while this runs.
+            subprocess.run(
+                ["pkexec", SET_KEYS_HELPER],
+                input="".join(env_lines).encode(),
+                check=True,
+                timeout=15,
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as exc:
+            self.error_label.set_markup(
+                f"<span color='red'>Could not save keys: {exc}</span>"
+            )
+            return
+
         Gtk.main_quit()
 
     def on_skip(self, _):
-        self.cleanup()
+        try:
+            subprocess.run(["pkexec", SET_KEYS_HELPER, "--skip"], check=True, timeout=15)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
+            pass  # best-effort cleanup -- not worth blocking "Skip" over
         Gtk.main_quit()
+
 
 def main():
     if not os.path.exists(FIRST_BOOT_FLAG):
@@ -90,6 +114,7 @@ def main():
     win.connect("destroy", Gtk.main_quit)
     win.show_all()
     Gtk.main()
+
 
 if __name__ == "__main__":
     main()
