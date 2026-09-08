@@ -27,8 +27,10 @@ slideshowAPI:   2
 
 # Aurora palette -- values taken from design/AURORA-DESIGN.md rather than
 # invented, so the installer matches the signed-off desktop theme.
+# Key names verified against libcalamaresui rather than guessed.
 style:
-    sidebarBackground:       "#1D6CA7"   # wallpaper-deep
-    sidebarText:             "#FFFFFF"
-    sidebarTextSelect:       "#12202B"   # ink
-    sidebarBackgroundSelect: "#75CEEC"   # accent-soft
+    sidebarBackground:       "#164E75"   # deep aurora navy
+    sidebarText:             "#D7E8F4"
+    sidebarTextSelect:       "#12202B"   # ink, on the light selection pill
+    sidebarTextHighlight:    "#FFFFFF"
+    sidebarBackgroundSelect: "#F5FAFC"   # surface-raised
