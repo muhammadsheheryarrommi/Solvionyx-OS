@@ -1,0 +1,182 @@
+/*
+ * Solvionyx OS -- Aurora GTK3 theme
+ *
+ * Base theme is Adwaita (Debian 12's stock GTK3 theme) -- this file only
+ * overrides colors, radii, and spacing to match design/AURORA-DESIGN.md.
+ * It does NOT attempt to reproduce the concept's centered icon+title header
+ * bar layout: that needs a custom title widget built into each app's own
+ * code (GtkHeaderBar's CSS has no way to inject a new icon node), and is
+ * out of scope for a shared theme file. See AURORA-DESIGN.md Sec 6.
+ *
+ * Does not touch gnome-control-center or any other libadwaita app --
+ * libadwaita compiles its own stylesheet and ignores this file entirely
+ * (CLAUDE.md's platform-constraints section already documents this).
+ */
+
+@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained.css");
+
+@define-color aurora_surface #E3EDF3;
+@define-color aurora_surface_raised #F5FAFC;
+@define-color aurora_accent #2F8FE0;
+@define-color aurora_accent_soft #75CEEC;
+@define-color aurora_accent_violet #7505E5;
+@define-color aurora_success #3FC97A;
+@define-color aurora_ink #12202B;
+@define-color aurora_ink_muted #4A5C68;
+
+@define-color theme_bg_color @aurora_surface;
+@define-color theme_base_color @aurora_surface_raised;
+@define-color theme_fg_color @aurora_ink;
+@define-color theme_text_color @aurora_ink;
+@define-color theme_selected_bg_color @aurora_accent;
+@define-color theme_selected_fg_color #FFFFFF;
+@define-color borders alpha(@aurora_ink, 0.12);
+@define-color theme_unfocused_borders alpha(@aurora_ink, 0.08);
+
+window {
+  background-color: @aurora_surface;
+  color: @aurora_ink;
+}
+
+/* Cards / panels -- radius-lg per AURORA-DESIGN.md Sec 2 */
+.view, .content-view, frame, .frame {
+  border-radius: 20px;
+}
+
+/* Buttons -- radius-md */
+button {
+  border-radius: 14px;
+  background-image: none;
+  background-color: @aurora_surface_raised;
+  color: @aurora_ink;
+  border: 1px solid @borders;
+  padding: 6px 14px;
+}
+
+button:hover {
+  background-color: shade(@aurora_surface_raised, 0.96);
+}
+
+button:active, button:checked {
+  background-color: @aurora_accent;
+  color: #FFFFFF;
+}
+
+button.suggested-action {
+  background-color: @aurora_accent;
+  color: #FFFFFF;
+  border-color: shade(@aurora_accent, 0.9);
+}
+
+button.destructive-action {
+  background-color: #E0503A;
+  color: #FFFFFF;
+}
+
+/* Inputs -- radius-sm */
+entry, spinbutton, textview {
+  border-radius: 8px;
+  background-color: @aurora_surface_raised;
+  color: @aurora_ink;
+  border: 1px solid @borders;
+  padding: 6px 10px;
+}
+
+entry:focus {
+  border-color: @aurora_accent;
+  box-shadow: inset 0 0 0 1px @aurora_accent;
+}
+
+/* Header bars: flatten to the concept's look; icon+title centering is
+ * app-level, see file header comment. */
+headerbar {
+  background-color: @aurora_surface_raised;
+  color: @aurora_ink;
+  border-bottom: 1px solid @borders;
+  box-shadow: none;
+  padding: 4px 8px;
+}
+
+headerbar button {
+  border-radius: 8px;
+}
+
+/* Window controls: flat outline glyphs, not circular traffic lights */
+headerbar button.titlebutton {
+  min-width: 28px;
+  min-height: 28px;
+  border: none;
+  background-color: transparent;
+}
+
+headerbar button.titlebutton:hover {
+  background-color: alpha(@aurora_ink, 0.08);
+}
+
+/* Selection / highlight */
+selection, *:selected {
+  background-color: @aurora_accent;
+  color: #FFFFFF;
+}
+
+/* Checks, radios, switches */
+checkbutton check, radiobutton radio {
+  border-radius: 4px;
+  border: 1px solid @borders;
+}
+
+checkbutton check:checked, radiobutton radio:checked {
+  background-color: @aurora_accent;
+  border-color: @aurora_accent;
+}
+
+switch {
+  border-radius: 999px;
+  background-color: alpha(@aurora_ink, 0.15);
+}
+
+switch:checked {
+  background-color: @aurora_accent;
+}
+
+switch slider {
+  border-radius: 999px;
+  background-color: #FFFFFF;
+}
+
+/* Progress / level bars use the sampled accent-strong fill color */
+progressbar progress, levelbar block.filled {
+  background-color: @aurora_accent;
+  border-radius: 999px;
+}
+
+progressbar trough, levelbar trough {
+  background-color: alpha(@aurora_ink, 0.1);
+  border-radius: 999px;
+}
+
+/* Scrollbars: thin, pill-shaped, matching the spacing scale */
+scrollbar slider {
+  border-radius: 999px;
+  background-color: alpha(@aurora_ink, 0.25);
+  min-width: 8px;
+  min-height: 8px;
+}
+
+scrollbar slider:hover {
+  background-color: alpha(@aurora_ink, 0.4);
+}
+
+/* Popovers / menus -- radius-lg, raised surface */
+popover, menu, .menu {
+  border-radius: 20px;
+  background-color: @aurora_surface_raised;
+  border: 1px solid @borders;
+}
+
+/* Tooltips */
+tooltip {
+  border-radius: 8px;
+  background-color: @aurora_ink;
+  color: #FFFFFF;
+}

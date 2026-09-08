@@ -1,0 +1,153 @@
+/*
+ * Solvionyx OS -- Aurora gnome-shell theme
+ *
+ * Loaded via the stock "User Themes" extension
+ * (user-theme@gnome-shell-extensions.gcampax.github.com, packaged in
+ * gnome-shell-extensions) -- see 01-solvionyx-ux.gschema.override and
+ * builder_v6_ultra.sh's gdm.d wiring. gnome-shell's default stylesheet is
+ * compiled into libgnome-shell's own gresource with no gschema key of its
+ * own, so this extension is the only supported way to swap it without
+ * recompiling gnome-shell itself (verified against the real bookworm
+ * gnome-shell .deb: it ships no loose theme/gresource file to patch).
+ *
+ * Selectors below are GNOME Shell 43's stable, community-documented class
+ * names (the same ones used by widely-shipped shell themes). Values are
+ * design/AURORA-DESIGN.md's tokens. Not yet visually verified in a running
+ * GNOME session -- this repo has no display available to boot one -- so
+ * treat this as a real first pass that still needs the "test each theme
+ * piece renders" pass the brief asks for, on real hardware or a VM with a
+ * display, before calling item (c)/(d)/(f)/(g) fully done.
+ */
+
+/* ---- Top panel ---- */
+#panel {
+  background-color: rgba(227, 237, 243, 0.92); /* aurora_surface */
+  color: #12202B;
+  font-family: Inter, sans-serif;
+}
+
+#panel .panel-button {
+  color: #12202B;
+  border-radius: 14px;
+}
+
+#panel .panel-button:hover,
+#panel .panel-button:active,
+#panel .panel-button:checked {
+  background-color: rgba(47, 143, 224, 0.18); /* aurora_accent, soft */
+  color: #12202B;
+}
+
+/* ---- Overview / app grid (application launcher styling) ---- */
+#overview {
+  background-color: rgba(227, 237, 243, 0.6);
+}
+
+.search-entry {
+  border-radius: 999px;
+  background-color: #F5FAFC;
+  color: #12202B;
+  border: 1px solid rgba(18, 32, 43, 0.12);
+  padding: 8px 16px;
+}
+
+.search-entry:focus {
+  border-color: #2F8FE0;
+}
+
+.app-well-app .overview-icon {
+  border-radius: 20px;
+}
+
+.app-well-app:hover .overview-icon,
+.app-well-app:selected .overview-icon {
+  background-color: rgba(47, 143, 224, 0.16);
+}
+
+.workspace-thumbnails .workspace-thumbnail-indicator {
+  border: 2px solid #2F8FE0;
+  border-radius: 14px;
+}
+
+/* ---- Dock (Dash-to-Dock), bottom-center, single continuous bar ---- */
+#dashtodockContainer .dash-background {
+  background-color: rgba(245, 250, 252, 0.85); /* aurora_surface_raised */
+  border-radius: 28px;
+  border: 1px solid rgba(18, 32, 43, 0.08);
+}
+
+#dashtodockContainer .app-well-app .overview-icon {
+  border-radius: 14px;
+}
+
+#dashtodockContainer .app-well-app:hover .overview-icon {
+  background-color: rgba(47, 143, 224, 0.18);
+}
+
+#dashtodockContainer .app-well-app.focused .overview-icon,
+#dashtodockContainer .app-well-app:active .overview-icon {
+  background-color: #2F8FE0;
+}
+
+/* Running-app indicator dot, recolored to the accent */
+#dashtodockContainer .running-indicator {
+  background-color: #2F8FE0;
+}
+
+/* ---- Lock screen / unlock dialog ---- */
+#lockDialogGroup {
+  background-color: #1D6CA7; /* wallpaper_deep, matches Aurora background sync */
+}
+
+.unlock-dialog {
+  color: #FFFFFF;
+}
+
+.login-dialog-prompt-entry, .unlock-dialog .login-dialog-prompt-entry {
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.9);
+  color: #12202B;
+}
+
+/* ---- GDM greeter (.login-dialog is GDM's own top-level actor) ---- */
+.login-dialog {
+  background-color: #1D6CA7;
+}
+
+.login-dialog-banner, .login-dialog-user-selection-box {
+  color: #FFFFFF;
+}
+
+.login-dialog-button-box .modal-dialog-button,
+.login-dialog-session-list-button {
+  border-radius: 14px;
+}
+
+/* ---- Notifications / OSD, kept close to Adwaita but on-brand radii ---- */
+.notification-banner, .osd-window {
+  border-radius: 20px;
+  background-color: rgba(245, 250, 252, 0.95);
+  color: #12202B;
+}
+
+.notification-banner .notification-icon-button,
+.osd-window {
+  border-radius: 14px;
+}
+
+/* ---- Calendar / message list popovers ---- */
+.calendar, .message-list {
+  background-color: #F5FAFC;
+  color: #12202B;
+  border-radius: 20px;
+}
+
+.calendar-day-with-events {
+  color: #2F8FE0;
+}
+
+.calendar-today {
+  background-color: #2F8FE0;
+  color: #FFFFFF;
+  border-radius: 999px;
+}

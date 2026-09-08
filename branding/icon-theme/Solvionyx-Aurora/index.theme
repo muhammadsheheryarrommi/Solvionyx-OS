@@ -1,0 +1,10 @@
+[Icon Theme]
+Name=Solvionyx Aurora
+Comment=Solvionyx OS icon theme -- extends Papirus, overrides only the distro/app icon
+Inherits=Papirus,hicolor
+Directories=256x256/apps
+
+[256x256/apps]
+Size=256
+Type=Fixed
+Context=Applications

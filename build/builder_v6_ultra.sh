@@ -69,8 +69,10 @@ SOLVY_SRC="$REPO_ROOT/solvy"
 SOLVIONYX_LOGO="$BRANDING_SRC/logo/solvionyx-logo.png"
 [ -f "$SOLVIONYX_LOGO" ] || fail "Missing canonical logo: $SOLVIONYX_LOGO"
 
-AURORA_WALL="$BRANDING_SRC/wallpapers/aurora-default.png"
+AURORA_WALL="$BRANDING_SRC/wallpapers/aurora-bg.jpg"
 if [ ! -f "$AURORA_WALL" ]; then
+  # aurora-bg.jpg is the actual tracked asset; this is only a safety net for
+  # if it's ever renamed without updating the line above.
   AURORA_WALL="$(ls "$BRANDING_SRC/wallpapers/"* 2>/dev/null | head -n1 || true)"
 fi
 : "${AURORA_WALL:=}"
@@ -294,6 +296,7 @@ case "$EDITION" in
       gnome-tweaks
       gnome-shell-extension-dashtodock
       gnome-shell-extension-appindicator
+      gnome-shell-extensions
     )
     DM_SERVICE="gdm3"
     ;;
@@ -578,6 +581,28 @@ sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/usr/share/icons/hicolor/256x
 sudo install -d "$CHROOT_DIR/usr/share/backgrounds/solvionyx"
 sudo cp -a "$BRANDING_SRC/wallpapers/." "$CHROOT_DIR/usr/share/backgrounds/solvionyx/" || true
 
+###############################################################################
+# AURORA GTK3 + gnome-shell THEME, ICON THEME
+###############################################################################
+log "Installing Solvionyx-Aurora GTK3/shell theme and icon theme"
+if [ -d "$BRANDING_SRC/gtk-theme/Solvionyx-Aurora" ]; then
+  sudo install -d "$CHROOT_DIR/usr/share/themes/Solvionyx-Aurora"
+  sudo cp -a "$BRANDING_SRC/gtk-theme/Solvionyx-Aurora/." \
+    "$CHROOT_DIR/usr/share/themes/Solvionyx-Aurora/"
+  log "✓ Solvionyx-Aurora GTK3 + gnome-shell theme installed"
+else
+  log "✗ WARNING: $BRANDING_SRC/gtk-theme/Solvionyx-Aurora not found"
+fi
+
+if [ -d "$BRANDING_SRC/icon-theme/Solvionyx-Aurora" ]; then
+  sudo install -d "$CHROOT_DIR/usr/share/icons/Solvionyx-Aurora"
+  sudo cp -a "$BRANDING_SRC/icon-theme/Solvionyx-Aurora/." \
+    "$CHROOT_DIR/usr/share/icons/Solvionyx-Aurora/"
+  log "✓ Solvionyx-Aurora icon theme installed (extends Papirus)"
+else
+  log "✗ WARNING: $BRANDING_SRC/icon-theme/Solvionyx-Aurora not found"
+fi
+
 if [ "$EDITION" = "gnome" ]; then
   sudo install -d "$CHROOT_DIR/usr/share/glib-2.0/schemas"
   sudo cp "$BRANDING_SRC/gnome/"*.override "$CHROOT_DIR/usr/share/glib-2.0/schemas/" 2>/dev/null || true
@@ -585,6 +610,7 @@ if [ "$EDITION" = "gnome" ]; then
 set -e
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
 gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+gtk-update-icon-cache -f /usr/share/icons/Solvionyx-Aurora >/dev/null 2>&1 || true
 EOF
 fi
 
@@ -618,21 +644,26 @@ GRUBEOF
 log "✓ GRUB theme configured"
 
 ###############################################################################
-# ICON THEME — Papirus + defaults
+# CURSOR THEME
 ###############################################################################
-log "Setting Papirus icon theme as default"
+# icon-theme and gtk-theme are set once, in 01-solvionyx-ux.gschema.override
+# ('Solvionyx-Aurora', which itself inherits Papirus -- see
+# branding/icon-theme/Solvionyx-Aurora/index.theme). This file used to also
+# set icon-theme='Papirus-Dark' and gtk-theme='Adwaita-dark' here, which
+# silently fought that key (and, per design/AURORA-DESIGN.md, fought the
+# signed-off light-theme decision too, since there's no dark-mode reference
+# art to justify Adwaita-dark). Keeping this file only for the one key nothing
+# else sets.
+log "Setting cursor theme"
 if [ "$EDITION" = "gnome" ]; then
-  # Set via gschema override
   sudo tee "$CHROOT_DIR/usr/share/glib-2.0/schemas/02-solvionyx-icons.gschema.override" >/dev/null <<'ICONEOF'
 [org.gnome.desktop.interface]
-icon-theme='Papirus-Dark'
-gtk-theme='Adwaita-dark'
 cursor-theme='Adwaita'
 ICONEOF
   chroot_sh <<'EOF'
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
 EOF
-  log "✓ Papirus-Dark icon theme set as default"
+  log "✓ Cursor theme set"
 fi
 
 ###############################################################################
@@ -682,6 +713,22 @@ log "✓ Fontconfig defaults written"
 ###############################################################################
 log "Configuring neofetch branding"
 sudo install -d "$CHROOT_DIR/etc/neofetch"
+
+# neofetch's ascii_distro="auto" matches against its own built-in distro
+# database by /etc/os-release ID -- "solvionyx" isn't in it, so "auto" was
+# silently falling back to a generic/unknown logo. Ship a real wordmark and
+# point at it directly instead.
+sudo tee "$CHROOT_DIR/etc/neofetch/solvionyx-ascii.txt" >/dev/null <<'ASCIIEOF'
+${c1}   _____       _       _
+${c1}  / ____|     | |     (_)
+${c1} | (___   ___ | |_   ___  ___  _ __  _   ___  __
+${c1}  \___ \ / _ \| \ \ / / |/ _ \| '_ \| | | \ \/ /
+${c1}  ____) | (_) | |\ V /| | (_) | | | | |_| |>  <
+${c1} |_____/ \___/|_| \_/ |_|\___/|_| |_|\__, /_/\_\
+${c2}                                       __/ |
+${c2}                        Aurora        |___/
+ASCIIEOF
+
 sudo tee "$CHROOT_DIR/etc/neofetch/config.conf" >/dev/null <<'NEOF'
 print_info() {
     info title
@@ -709,8 +756,8 @@ uptime_shorthand="on"
 memory_percent="on"
 package_managers="on"
 image_backend="ascii"
-ascii_distro="auto"
-colors=(4 6 1 8 8 6)
+ascii_distro="/etc/neofetch/solvionyx-ascii.txt"
+colors=(33 45 1 8 8 6)
 bold="on"
 underline_enabled="on"
 separator=":"
@@ -762,7 +809,7 @@ if [ "$EDITION" = "gnome" ]; then
   log "Syncing Plymouth → GDM → Desktop visuals     (Solvionyx Aurora)"
 
   # Canonical paths inside target
-  AURORA_BG="/usr/share/backgrounds/solvionyx/aurora-default.png"
+  AURORA_BG="/usr/share/backgrounds/solvionyx/aurora-bg.jpg"
   LOGO="/usr/share/pixmaps/solvionyx.png"
 
   sudo tee "$CHROOT_DIR/etc/environment" >/dev/null <<EOF
@@ -774,7 +821,7 @@ EOF
   chroot_sh AURORA_BG="$AURORA_BG" SOLVIONYX_LOGO="$LOGO" <<'EOF'
 set -e
 
-AURORA_BG="${AURORA_BG:-/usr/share/backgrounds/solvionyx/aurora-default.png}"
+AURORA_BG="${AURORA_BG:-/usr/share/backgrounds/solvionyx/aurora-bg.jpg}"
 LOGO="${SOLVIONYX_LOGO:-/usr/share/pixmaps/solvionyx.png}"
 
 if [ ! -f "$AURORA_BG" ]; then
@@ -794,6 +841,23 @@ picture-uri='file://$AURORA_BG'
 picture-uri-dark='file://$AURORA_BG'
 primary-color='#081a33'
 secondary-color='#081a33'
+EOL
+
+# GDM's greeter is its own gnome-shell process with its own dconf profile --
+# it does not inherit the local.d keys set for real user sessions, so the
+# shell theme (User Themes extension, see 01-solvionyx-ux.gschema.override)
+# has to be enabled here too or the login screen keeps GNOME's stock chrome.
+cat > /etc/dconf/db/gdm.d/03-solvionyx-shell-theme <<EOL
+[org/gnome/shell]
+enabled-extensions=['user-theme@gnome-shell-extensions.gcampax.github.com']
+disable-user-extensions=false
+
+[org/gnome/shell/extensions/user-theme]
+name='Solvionyx-Aurora'
+
+[org/gnome/desktop/interface]
+gtk-theme='Solvionyx-Aurora'
+icon-theme='Solvionyx-Aurora'
 EOL
 
 dconf update || true

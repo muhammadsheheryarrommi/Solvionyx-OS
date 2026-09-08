@@ -1,7 +1,9 @@
 # Solvionyx OS Aurora GNOME UX defaults
 
 [org.gnome.desktop.interface]
-color-scheme='prefer-dark'
+color-scheme='default'
+gtk-theme='Solvionyx-Aurora'
+icon-theme='Solvionyx-Aurora'
 enable-animations=true
 clock-show-date=true
 
@@ -11,15 +13,29 @@ natural-scroll=true
 
 [org.gnome.desktop.wm.preferences]
 button-layout='appmenu:minimize,maximize,close'
+theme='Solvionyx-Aurora'
 
 [org.gnome.settings-daemon.plugins.color]
 night-light-enabled=true
 night-light-temperature=3700
 
-# Dock behavior via Dash-to-Dock (if installed)
+# gnome-shell's own theme is compiled into libgnome-shell's gresource and has
+# no gschema key of its own -- it can only be swapped at runtime via the
+# stock "User Themes" extension (packaged in gnome-shell-extensions, see
+# builder_v6_ultra.sh's package list), which is what these two keys drive.
+[org.gnome.shell.extensions.user-theme]
+name='Solvionyx-Aurora'
+
+[org.gnome.shell]
+enabled-extensions=['user-theme@gnome-shell-extensions.gcampax.github.com']
+disable-user-extensions=false
+
+# Dock behavior via Dash-to-Dock: bottom-center, always visible, one
+# continuous bar -- see design/AURORA-DESIGN.md Sec 5 for why this is the
+# achievable approximation of the concept's two-segment split.
 [org.gnome.shell.extensions.dash-to-dock]
-dock-position='LEFT'
-autohide=true
+dock-position='BOTTOM'
+autohide=false
 dash-max-icon-size=40
 click-action='minimize'
 show-trash=true

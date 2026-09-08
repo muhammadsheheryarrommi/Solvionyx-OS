@@ -295,13 +295,97 @@ Confirmed via `git grep` across `.py`/`.sh`/`.conf`/`.desktop`: zero references 
 
 | # | Scope | State |
 |---|---|---|
-| 1 | Aurora UI reskin | Plymouth/GRUB/Calamares/gschema present. No GDM theme, lock screen, GTK theme, or icon theme found. |
+| 1 | Aurora UI reskin | **STEP 1 (design/AURORA-DESIGN.md) signed off; STEP 2 items c-g built, 2026-09-07 — see "Milestone 1" section below.** Plymouth (a), GRUB (b), Calamares branding (part of h) assessed as already matching the sampled palette closely, left as-is. |
 | 2 | Solviony ID + Cloud | **Built, 2026-09-07 — see "Milestone 2" section below.** The `solviony-id/` library the brief assumed already existed (with 16 passing tests) does not exist anywhere in this repo or any repo under Moonbridgesystems/solviony -- confirmed by direct search before writing anything, per this repo's own Prompt-0 discipline. Built from scratch against docs/integration-guide.md's verified API instead. |
 | 3 | Solvy AI upgrade | **Tasks 1, 2, 4 done, 2026-09-07 — see "Milestone 3" section below.** Task 3 (voice/wake-word) deliberately not started; it runs in a later build cycle per the brief's own ordering. |
 | 4 | App Store + Labs | **Tasks 1, 2 done, 2026-09-07 — see "Milestone 4" section below.** Task 1 verified all four documented `/api/labs/*` endpoints are live. Tasks 3, 4 (paid-app purchase flow, Store UI/rebrand) deliberately not started; they run in a later build cycle per the brief's own ordering. |
 | 5 | Update framework | `unattended-upgrades`/`fwupd` present. No UI, notifications, or history found. |
 | 6 | Gaming Edition | **0%.** No Steam, OBS, Proton, or i386. |
 | 7 | Bug fixes | Root causes for issues 1 and 4 identified above; issues 2 and 3 need reproduction in a live build, not yet done in this pass. |
+
+---
+
+## Milestone 1 — Aurora UI Reskin
+
+**STEP 1 (design language, signed off 2026-09-07):** `design/AURORA-DESIGN.md`,
+derived by sampling real pixel data from `design/reference/` stills, not eyeballing.
+Two conflicts it flagged were resolved by explicit sign-off: ship **light** as the
+default `color-scheme` (no dark-mode reference art exists to justify `prefer-dark`),
+and build the dock as a **single continuous bottom-center bar** (Dash-to-Dock can't
+cheaply produce the concept's two-segment split).
+
+**STEP 2, items (c)-(g) — built.** New `branding/gtk-theme/Solvionyx-Aurora/`
+(`index.theme`, `gtk-3.0/gtk.css`, `gnome-shell/gnome-shell.css`) and
+`branding/icon-theme/Solvionyx-Aurora/` (inherits Papirus, overrides only the distro
+app icon), installed by `builder_v6_ultra.sh` to `/usr/share/themes/Solvionyx-Aurora/`
+and `/usr/share/icons/Solvionyx-Aurora/`. Both CSS files were checked for parse errors
+with GTK3's own `Gtk.CssProvider` (zero errors); all four `*.gschema.override` files
+were compiled together with `glib-compile-schemas --strict` against the real upstream
+schema XML (`gsettings-desktop-schemas`, `gnome-shell-extensions`,
+`gnome-shell-extension-dashtodock`) — zero errors, no duplicate-key conflicts.
+
+Real finding, not assumed: gnome-shell's own theme is compiled into
+`libgnome-shell`'s gresource with **no gschema key of its own** — confirmed by
+downloading the actual bookworm `gnome-shell` `.deb` and listing its contents; it
+ships no loose theme or gresource file to patch. The brief's "this is gresource work"
+is directionally right but the practical, supported mechanism distros actually use is
+the stock **User Themes** extension
+(`user-theme@gnome-shell-extensions.gcampax.github.com`), packaged in
+`gnome-shell-extensions` (confirmed present in bookworm main — added to the package
+list, it wasn't there before). Read its actual `extension.js`/`util.js` source
+directly rather than assuming its lookup path: it checks `~/.themes`,
+`~/.local/share/themes`, then every `XDG_DATA_DIRS` entry + `/themes` — which resolves
+to `/usr/share/themes/Solvionyx-Aurora/gnome-shell/gnome-shell.css` for both a normal
+user session and GDM's own `gdm` user (no meaningful home directory), so one theme
+file legitimately covers the desktop shell, the overview/launcher, the lock screen,
+*and* the GDM greeter. Wired via `01-solvionyx-ux.gschema.override`
+(`org.gnome.shell.extensions.user-theme.name`, `org.gnome.shell.enabled-extensions`)
+for real sessions and a new `/etc/dconf/db/gdm.d/03-solvionyx-shell-theme` profile for
+GDM's separate session.
+
+**Two real, pre-existing bugs found and fixed while doing this (not part of the
+sign-off items, found along the way):**
+- `00-solvionyx-wallpaper.gschema.override` pointed at
+  `/usr/share/backgrounds/solvionyx/Background.png` and `Dark BG.png` -- **neither
+  file has ever existed in this repo.** The actual tracked asset is
+  `branding/wallpapers/aurora-bg.jpg`. The desktop background "worked" anyway only
+  because the separate GDM/lock-screen visuals-sync block
+  (`builder_v6_ultra.sh` ~line 767) has its own independent fallback that scans the
+  directory for the first file present -- the static gschema override never had one and
+  was silently broken. Fixed by pointing it at the real filename; also fixed the two
+  `AURORA_WALL`/`AURORA_BG` lookup variables that were hardcoded to a different
+  nonexistent name (`aurora-default.png`) and only worked via the same fallback scan.
+- `02-solvionyx-icons.gschema.override` (generated inline in the builder, not tracked
+  as its own file before this) set `icon-theme='Papirus-Dark'` and
+  `gtk-theme='Adwaita-dark'`, silently fighting whatever `01-solvionyx-ux` sets for the
+  same two keys in the same schema -- and, per STEP 1's finding, fighting the
+  light-theme decision itself. Trimmed to only the one key nothing else sets
+  (`cursor-theme`).
+
+**Item (h), partial:** `/etc/os-release`'s `LOGO=solvionyx` + the existing
+`/usr/share/icons/hicolor/256x256/apps/solvionyx.png` install were checked and are
+already correct -- GNOME's About panel resolves `LOGO=` through hicolor regardless of
+which icon theme is active, so no change was needed there. Neofetch's
+`ascii_distro="auto"` was a real gap though: neofetch's built-in distro database has no
+entry for `ID=solvionyx`, so "auto" was silently falling back to a generic/unknown
+logo. Replaced with a real ASCII wordmark file and updated `colors=()` to the sampled
+accent/teal 256-color approximations.
+
+**Items (a) Plymouth and (b) GRUB — assessed, not changed.** Both already have real
+assets (`branding/plymouth/solvionyx-aurora/`, `branding/grub/Solvionyx-Aurora/`) using
+a bubble-gradient background and centered fade-in logo that are visually close to the
+sampled Aurora palette already; the brief's "~50%" characterization undersold what's
+actually there. Left alone rather than redone for the sake of it.
+
+**Not done:** window decoration's centered-icon-next-to-title layout (AURORA-DESIGN.md
+Sec 6) needs a custom title widget built into each app's own code, not just theme CSS
+-- GtkHeaderBar's CSS has no way to inject a new icon node. Not attempted here; it's
+app-level work for Control Center/Welcome/OOBE, not a shared-theme change. Also not
+done: visually confirming any of this actually renders correctly in a running GNOME
+session -- this environment has no display to boot one on. CSS was checked for parse
+errors and gschema for compile errors, which is real verification, but is not the same
+as the brief's own "test each theme piece renders" instruction. That step still needs
+a real build + VM-with-display boot before this is called fully done.
 
 ---
 
