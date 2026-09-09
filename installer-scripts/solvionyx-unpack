@@ -1,0 +1,40 @@
+#!/bin/bash
+# Extract the live squashfs onto the installed system's root.
+# Runs on the HOST (dontChroot: true); $1 is the target mount point.
+set -u
+. /usr/local/bin/solvionyx-installer-common.sh
+
+TARGET=$(solvionyx_resolve_root "${1:-}") || {
+    echo "[unpack] FATAL: could not resolve the target mount point (got '${1:-}')"
+    findmnt -o TARGET,SOURCE,FSTYPE | head -20
+    exit 1
+}
+echo "[unpack] target: ${TARGET}"
+
+FSTYPE=$(findmnt -no FSTYPE --target "${TARGET}")
+SRC=$(findmnt -no SOURCE --target "${TARGET}")
+echo "[unpack] ${TARGET} <- ${SRC} (${FSTYPE})"
+case "${FSTYPE}" in
+    tmpfs|ramfs|overlay|aufs|squashfs)
+        echo "[unpack] FATAL: target is ${FSTYPE}; refusing to extract into RAM"; exit 1 ;;
+esac
+[ -b "${SRC}" ] || { echo "[unpack] FATAL: ${SRC} is not a block device"; exit 1; }
+
+SQUASHFS=""
+for c in /run/live/medium/live/filesystem.squashfs \
+         /lib/live/mount/medium/live/filesystem.squashfs \
+         /cdrom/live/filesystem.squashfs; do
+    [ -f "$c" ] && { SQUASHFS="$c"; break; }
+done
+[ -n "${SQUASHFS}" ] || { echo "[unpack] FATAL: filesystem.squashfs not found"; exit 1; }
+echo "[unpack] source: ${SQUASHFS}"
+
+unsquashfs -f -d "${TARGET}" "${SQUASHFS}" || { echo "[unpack] FATAL: unsquashfs failed"; exit 1; }
+
+[ -x "${TARGET}/bin/bash" ]      || { echo "[unpack] FATAL: ${TARGET}/bin/bash missing after extract"; exit 1; }
+[ -d "${TARGET}/usr/share/zoneinfo" ] || { echo "[unpack] FATAL: zoneinfo missing"; exit 1; }
+
+USED_KB=$(df -Pk "${TARGET}" | awk 'NR==2 {print $3}')
+echo "[unpack] ${USED_KB} KB written to ${SRC}"
+[ "${USED_KB}" -ge 1000000 ] || { echo "[unpack] FATAL: only ${USED_KB} KB written"; exit 1; }
+echo "[unpack] ok"

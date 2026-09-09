@@ -1,0 +1,59 @@
+#!/bin/bash
+# Install GRUB onto the installed system. Runs on the HOST; $1 = target root.
+set -u
+. /usr/local/bin/solvionyx-installer-common.sh
+ROOT=$(solvionyx_resolve_root "${1:-}") || { echo "[bootloader] FATAL: cannot resolve target"; exit 1; }
+echo "[bootloader] target=${ROOT}"
+
+mountpoint -q "${ROOT}/boot/efi" || { echo "[bootloader] FATAL: ${ROOT}/boot/efi not mounted"; exit 1; }
+echo "[bootloader] ESP: $(findmnt -no SOURCE "${ROOT}/boot/efi") ($(findmnt -no FSTYPE "${ROOT}/boot/efi"))"
+
+# grub-install and grub-mkconfig need these inside the target.
+for d in /dev /dev/pts /proc /sys; do
+    mkdir -p "${ROOT}${d}"
+    mountpoint -q "${ROOT}${d}" || mount --bind "$d" "${ROOT}${d}" 2>/dev/null || \
+        echo "[bootloader] warning: could not bind $d"
+done
+if [ -d /sys/firmware/efi/efivars ]; then
+    mkdir -p "${ROOT}/sys/firmware/efi/efivars"
+    mountpoint -q "${ROOT}/sys/firmware/efi/efivars" || \
+        mount --bind /sys/firmware/efi/efivars "${ROOT}/sys/firmware/efi/efivars" 2>/dev/null || true
+fi
+
+run() { chroot "${ROOT}" /bin/bash -c "$1"; }
+
+# NVRAM writes legitimately fail on many VMs; the removable path below is what
+# actually boots those machines, so a failure here is not fatal on its own.
+if run "/usr/sbin/grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=solvionyx --recheck" 2>&1; then
+    echo "[bootloader] grub-install ok (with NVRAM entry)"
+elif run "/usr/sbin/grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=solvionyx --recheck --no-nvram" 2>&1; then
+    echo "[bootloader] grub-install ok (no NVRAM entry)"
+else
+    echo "[bootloader] FATAL: grub-install failed with and without NVRAM"
+    exit 1
+fi
+
+# \EFI\BOOT\BOOTX64.EFI is what firmware boots with no NVRAM entry -- every VM
+# here, and any machine treating this disk as removable media.
+mkdir -p "${ROOT}/boot/efi/EFI/BOOT"
+copied=0
+for src in "${ROOT}/boot/efi/EFI/solvionyx/shimx64.efi" "${ROOT}/boot/efi/EFI/solvionyx/grubx64.efi"; do
+    if [ -f "$src" ]; then
+        cp -f "$src" "${ROOT}/boot/efi/EFI/BOOT/BOOTX64.EFI"
+        echo "[bootloader] fallback BOOTX64.EFI <- $(basename "$src")"; copied=1; break
+    fi
+done
+[ "$copied" -eq 1 ] || { echo "[bootloader] FATAL: no EFI binary under EFI/solvionyx"; ls -laR "${ROOT}/boot/efi/EFI" | head -40; exit 1; }
+[ -f "${ROOT}/boot/efi/EFI/solvionyx/grub.cfg" ] && cp -f "${ROOT}/boot/efi/EFI/solvionyx/grub.cfg" "${ROOT}/boot/efi/EFI/BOOT/grub.cfg"
+
+run "/usr/sbin/grub-mkconfig -o /boot/grub/grub.cfg" 2>&1 || { echo "[bootloader] FATAL: grub-mkconfig failed"; exit 1; }
+
+fail=0
+[ -s "${ROOT}/boot/grub/grub.cfg" ] || { echo "[bootloader] FATAL: grub.cfg missing/empty"; fail=1; }
+[ -s "${ROOT}/boot/efi/EFI/BOOT/BOOTX64.EFI" ] || { echo "[bootloader] FATAL: fallback loader missing"; fail=1; }
+grep -q menuentry "${ROOT}/boot/grub/grub.cfg" 2>/dev/null || { echo "[bootloader] FATAL: grub.cfg has no menu entries"; fail=1; }
+[ "$fail" -eq 0 ] || exit 1
+
+echo "[bootloader] $(grep -c menuentry "${ROOT}/boot/grub/grub.cfg") menu entries"
+ls -la "${ROOT}/boot/efi/EFI/BOOT/" | head -10
+echo "[bootloader] ok"

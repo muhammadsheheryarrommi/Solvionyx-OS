@@ -1892,6 +1892,24 @@ fi
 ###############################################################################
 log "Configuring Calamares with repository settings"
 sudo install -d "$CHROOT_DIR/etc/calamares"
+# Installer helper scripts. The Calamares shellprocess `script:` schema takes a
+# single shell string per entry and has NO `args:` key -- the previous configs
+# used command:/args: and had their args silently dropped, so Calamares ran a
+# bare /bin/bash and none of these steps did anything. The real logic lives in
+# these files now, and the configs just invoke them.
+log "Installing Calamares shellprocess helper scripts"
+sudo install -d "$CHROOT_DIR/usr/local/bin"
+for _s in solvionyx-installer-common.sh solvionyx-unpack solvionyx-verify-target \
+          solvionyx-install-bootloader solvionyx-cleanup-installer; do
+  if [ -f "$REPO_ROOT/installer-scripts/$_s" ]; then
+    copy_unix_file "$REPO_ROOT/installer-scripts/$_s" \
+      "$CHROOT_DIR/usr/local/bin/$_s" 755
+    log "  installed $_s"
+  else
+    fail "Missing installer script: installer-scripts/$_s"
+  fi
+done
+
 sudo install -d "$CHROOT_DIR/etc/calamares/modules"
 
 # Copy module configurations from branding/calamares/modules first

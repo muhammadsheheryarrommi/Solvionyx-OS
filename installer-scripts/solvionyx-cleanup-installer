@@ -1,0 +1,31 @@
+#!/bin/bash
+# Remove the installer from the INSTALLED system. Runs on the HOST; $1 = target.
+set -u
+. /usr/local/bin/solvionyx-installer-common.sh
+ROOT=$(solvionyx_resolve_root "${1:-}") || { echo "[cleanup] FATAL: cannot resolve target"; exit 1; }
+echo "[cleanup] target=${ROOT}"
+
+rm -f "${ROOT}/etc/xdg/autostart/solvionyx-installer.desktop" \
+      "${ROOT}/usr/local/bin/solvionyx-calamares-autostart" \
+      "${ROOT}/usr/local/bin/solvionyx-installer-prep" \
+      "${ROOT}/etc/systemd/system/solvionyx-installer.target" \
+      "${ROOT}/etc/systemd/system/solvionyx-installer-prep.service" \
+      "${ROOT}/etc/systemd/system/multi-user.target.wants/solvionyx-installer-prep.service" \
+      "${ROOT}/lib/live/config/9000-solvionyx-session"
+
+chroot "${ROOT}" /bin/bash -c \
+  'DEBIAN_FRONTEND=noninteractive apt-get purge -y calamares calamares-settings-debian >/dev/null 2>&1 || true
+   DEBIAN_FRONTEND=noninteractive apt-get autoremove -y >/dev/null 2>&1 || true' 2>&1 || true
+rm -f "${ROOT}/usr/share/applications/calamares.desktop" \
+      "${ROOT}/usr/share/applications/io.calamares.calamares.desktop"
+rm -rf "${ROOT}/etc/calamares"
+
+# The gnome-initial-setup marker belongs to the LIVE user only; the newly
+# created user must still get the first-boot welcome flow.
+NEW_USER=$(awk -F: '$3 >= 1000 && $1 != "liveuser" && $1 != "nobody" {print $1}' "${ROOT}/etc/passwd" | head -1)
+if [ -n "${NEW_USER:-}" ]; then
+    NEW_HOME=$(awk -F: -v u="$NEW_USER" '$1==u {print $6}' "${ROOT}/etc/passwd")
+    rm -f "${ROOT}${NEW_HOME}/.config/gnome-initial-setup-done"
+    echo "[cleanup] first-boot setup enabled for ${NEW_USER}"
+fi
+echo "[cleanup] ok"

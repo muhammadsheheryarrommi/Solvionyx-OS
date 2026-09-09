@@ -1,0 +1,31 @@
+#!/bin/bash
+# Pre-bootloader gate. Runs on the HOST; $1 is the target mount point.
+set -u
+. /usr/local/bin/solvionyx-installer-common.sh
+ROOT=$(solvionyx_resolve_root "${1:-}") || { echo "[verify-target] FATAL: cannot resolve target"; exit 1; }
+fail=0
+echo "[verify-target] target=${ROOT}"
+
+used_kb=$(df -Pk "${ROOT}" | awk 'NR==2 {print $3}')
+echo "[verify-target] used: ${used_kb} KB on $(findmnt -no SOURCE "${ROOT}")"
+[ "${used_kb}" -ge 1000000 ] || { echo "[verify-target] FATAL: target not unpacked"; fail=1; }
+
+for b in /bin/bash /usr/sbin/grub-install /usr/sbin/grub-mkconfig /usr/sbin/grub-probe /usr/bin/efibootmgr; do
+    [ -x "${ROOT}${b}" ] && echo "[verify-target] ok: ${b}" || { echo "[verify-target] MISSING: ${b}"; fail=1; }
+done
+[ -d "${ROOT}/usr/lib/grub/x86_64-efi" ] && echo "[verify-target] ok: grub x86_64-efi modules" \
+    || { echo "[verify-target] MISSING: /usr/lib/grub/x86_64-efi"; fail=1; }
+
+if mountpoint -q "${ROOT}/boot/efi"; then
+    fstype=$(findmnt -no FSTYPE "${ROOT}/boot/efi")
+    echo "[verify-target] /boot/efi fstype=${fstype}"
+    case "${fstype}" in vfat|fat|msdos) ;; *) echo "[verify-target] FATAL: ESP is ${fstype}"; fail=1 ;; esac
+else
+    echo "[verify-target] FATAL: ${ROOT}/boot/efi not mounted"; fail=1
+fi
+
+chroot "${ROOT}" /bin/bash -c 'exit 0' 2>&1 && echo "[verify-target] ok: chroot exec works" \
+    || { echo "[verify-target] FATAL: cannot exec inside target"; fail=1; }
+
+[ "$fail" -eq 0 ] || exit 1
+echo "[verify-target] verified"
