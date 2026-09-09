@@ -4,8 +4,11 @@
 set -u
 . /usr/local/bin/solvionyx-installer-common.sh
 
-TARGET=$(solvionyx_resolve_root "${1:-}") || {
-    echo "[unpack] FATAL: could not resolve the target mount point (got '${1:-}')"
+TARGET=$(solvionyx_resolve_root "${1:-}" "${2:-}") || {
+    echo "[unpack] FATAL: could not resolve the target mount point"
+    echo "[unpack]   arg1='${1:-}'  arg2='${2:-}'"
+    echo "[unpack]   (arg1 is @@ROOT@@, arg2 is \${ROOT}; an empty or literal value means"
+    echo "[unpack]    this Calamares build does not expand that marker)"
     findmnt -o TARGET,SOURCE,FSTYPE | head -20
     exit 1
 }

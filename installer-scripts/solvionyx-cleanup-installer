@@ -2,7 +2,7 @@
 # Remove the installer from the INSTALLED system. Runs on the HOST; $1 = target.
 set -u
 . /usr/local/bin/solvionyx-installer-common.sh
-ROOT=$(solvionyx_resolve_root "${1:-}") || { echo "[cleanup] FATAL: cannot resolve target"; exit 1; }
+ROOT=$(solvionyx_resolve_root "${1:-}" "${2:-}") || { echo "[cleanup] FATAL: cannot resolve target"; exit 1; }
 echo "[cleanup] target=${ROOT}"
 
 rm -f "${ROOT}/etc/xdg/autostart/solvionyx-installer.desktop" \
