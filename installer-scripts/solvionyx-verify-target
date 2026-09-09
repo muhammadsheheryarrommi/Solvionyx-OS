@@ -2,7 +2,12 @@
 # Pre-bootloader gate. Runs on the HOST; $1 is the target mount point.
 set -u
 . /usr/local/bin/solvionyx-installer-common.sh
-ROOT=$(solvionyx_resolve_root "${1:-}" "${2:-}") || { echo "[verify-target] FATAL: cannot resolve target"; exit 1; }
+ROOT=$(solvionyx_resolve_root "${1:-}" "${2:-}") || {
+    echo "[verify-target] FATAL: could not resolve a target on a real disk"
+    echo "[verify-target]   arg1='${1:-}'  arg2='${2:-}'"
+    solvionyx_dump_mounts "${1:-}" "${2:-}"
+    exit 1
+}
 fail=0
 echo "[verify-target] target=${ROOT}"
 

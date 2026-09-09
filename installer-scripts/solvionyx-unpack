@@ -5,11 +5,13 @@ set -u
 . /usr/local/bin/solvionyx-installer-common.sh
 
 TARGET=$(solvionyx_resolve_root "${1:-}" "${2:-}") || {
-    echo "[unpack] FATAL: could not resolve the target mount point"
-    echo "[unpack]   arg1='${1:-}'  arg2='${2:-}'"
-    echo "[unpack]   (arg1 is @@ROOT@@, arg2 is \${ROOT}; an empty or literal value means"
-    echo "[unpack]    this Calamares build does not expand that marker)"
-    findmnt -o TARGET,SOURCE,FSTYPE | head -20
+    echo "[unpack] FATAL: could not resolve a target on a real disk"
+    echo "[unpack]   arg1='${1:-}'  (@@ROOT@@)"
+    echo "[unpack]   arg2='${2:-}'  (\${ROOT})"
+    echo "[unpack]   An empty or literal value means this Calamares build does not"
+    echo "[unpack]   expand that marker. A populated value that was still rejected"
+    echo "[unpack]   means the path is not backed by a real block device yet."
+    solvionyx_dump_mounts "${1:-}" "${2:-}"
     exit 1
 }
 echo "[unpack] target: ${TARGET}"
