@@ -1899,8 +1899,8 @@ sudo install -d "$CHROOT_DIR/etc/calamares"
 # these files now, and the configs just invoke them.
 log "Installing Calamares shellprocess helper scripts"
 sudo install -d "$CHROOT_DIR/usr/local/bin"
-for _s in solvionyx-installer-common.sh solvionyx-unpack solvionyx-verify-target \
-          solvionyx-install-bootloader solvionyx-cleanup-installer; do
+for _s in solvionyx-installer-common.sh solvionyx-mount-target solvionyx-unpack \
+          solvionyx-verify-target solvionyx-install-bootloader solvionyx-cleanup-installer; do
   if [ -f "$REPO_ROOT/installer-scripts/$_s" ]; then
     copy_unix_file "$REPO_ROOT/installer-scripts/$_s" \
       "$CHROOT_DIR/usr/local/bin/$_s" 755

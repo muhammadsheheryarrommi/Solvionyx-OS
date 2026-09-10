@@ -1,0 +1,90 @@
+#!/bin/bash
+# Ensure the target partitions are actually mounted before anything unpacks.
+#
+# WHY THIS EXISTS
+# Calamares' mount module (modules/mount/main.py) does this on failure:
+#     if libcalamares.utils.mount(device, mount_point, fstype, ...) != 0:
+#         libcalamares.utils.warning("Cannot mount {}".format(device))
+# a WARNING -- not an error. It then inserts rootMountPoint into globalstorage
+# and reports success, so the install proceeds with NOTHING mounted. The
+# observed result was @@ROOT@@ existing on tmpfs while /dev/vda2 was mounted
+# nowhere, and every later step failing against an empty directory.
+# It also returns early, without mounting, for any partition whose fs is
+# "unformatted".
+#
+# This runs straight after that module and mounts the target itself if needed.
+set -u
+. /usr/local/bin/solvionyx-installer-common.sh
+
+ROOT="${1:-}"
+case "$ROOT" in ''|'${ROOT}'|'@@ROOT@@'|'/') ROOT="" ;; esac
+[ -n "$ROOT" ] || ROOT="${2:-}"
+case "$ROOT" in ''|'${ROOT}'|'@@ROOT@@'|'/') ROOT="" ;; esac
+if [ -z "$ROOT" ]; then
+    ROOT=$(findmnt -rno TARGET 2>/dev/null | grep -m1 -E '^/tmp/calamares-root')
+fi
+[ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "[mount-target] FATAL: no target directory to mount into"; exit 1; }
+echo "[mount-target] target dir: ${ROOT}"
+
+if solvionyx_is_real_disk "$ROOT"; then
+    echo "[mount-target] already backed by $(findmnt -no SOURCE --target "$ROOT") -- nothing to do"
+    exit 0
+fi
+echo "[mount-target] ${ROOT} is on $(findmnt -no FSTYPE --target "$ROOT" 2>/dev/null) -- Calamares did not mount the target; doing it here"
+
+command -v udevadm >/dev/null 2>&1 && udevadm settle --timeout=30 2>/dev/null
+command -v partprobe >/dev/null 2>&1 && partprobe >/dev/null 2>&1
+sleep 1
+
+# The live medium and its squashfs must never be touched.
+LIVE_SRCS=$(findmnt -rno SOURCE 2>/dev/null | grep -E '^/dev/(sr|loop)' | sort -u)
+is_live() { printf '%s\n' "$LIVE_SRCS" | grep -qx "$1"; }
+
+# Root candidate: an unmounted on-disk filesystem, largest first. Calamares
+# labels the root partition "root" in the GPT, so prefer that when present.
+pick_root() {
+    local name fstype label size dev best="" bestsize=0
+    while read -r name fstype label size; do
+        dev="/dev/$name"
+        [ -b "$dev" ] || continue
+        is_live "$dev" && continue
+        findmnt -rno SOURCE | grep -qx "$dev" && continue
+        case "$fstype" in ext2|ext3|ext4|btrfs|xfs|f2fs) ;; *) continue ;; esac
+        if [ "$label" = "root" ]; then printf '%s\n' "$dev"; return 0; fi
+        if [ "${size:-0}" -gt "$bestsize" ]; then best="$dev"; bestsize="$size"; fi
+    done <<< "$(lsblk -rno NAME,FSTYPE,PARTLABEL,SIZE --bytes 2>/dev/null | awk '$1!=""')"
+    [ -n "$best" ] && { printf '%s\n' "$best"; return 0; }
+    return 1
+}
+
+ROOTDEV=$(pick_root) || {
+    echo "[mount-target] FATAL: could not identify the target root partition"
+    lsblk -o NAME,FSTYPE,PARTLABEL,SIZE,MOUNTPOINT 2>/dev/null | head -20
+    exit 1
+}
+echo "[mount-target] root partition: ${ROOTDEV}"
+mount "$ROOTDEV" "$ROOT" || { echo "[mount-target] FATAL: mount ${ROOTDEV} -> ${ROOT} failed"; exit 1; }
+echo "[mount-target] mounted ${ROOTDEV} at ${ROOT}"
+
+# ESP: the vfat partition on the same disk.
+DISK=$(lsblk -rno PKNAME "$ROOTDEV" 2>/dev/null | head -1)
+if [ -n "$DISK" ]; then
+    while read -r name fstype; do
+        dev="/dev/$name"
+        [ -b "$dev" ] || continue
+        is_live "$dev" && continue
+        case "$fstype" in vfat|fat|msdos) ;; *) continue ;; esac
+        findmnt -rno SOURCE | grep -qx "$dev" && continue
+        mkdir -p "$ROOT/boot/efi"
+        if mount "$dev" "$ROOT/boot/efi"; then
+            echo "[mount-target] mounted ESP ${dev} at ${ROOT}/boot/efi"
+        fi
+        break
+    done <<< "$(lsblk -rno NAME,FSTYPE "/dev/$DISK" 2>/dev/null | tail -n +2)"
+fi
+
+echo "[mount-target] result:"
+findmnt -no TARGET,SOURCE,FSTYPE "$ROOT" 2>/dev/null
+findmnt -no TARGET,SOURCE,FSTYPE "$ROOT/boot/efi" 2>/dev/null
+solvionyx_is_real_disk "$ROOT" || { echo "[mount-target] FATAL: target still not on a real disk"; exit 1; }
+echo "[mount-target] ok"
