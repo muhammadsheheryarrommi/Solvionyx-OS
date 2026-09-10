@@ -74,9 +74,23 @@ ROOTDEV=$(pick_root) || {
     lsblk -o NAME,FSTYPE,PARTLABEL,SIZE,MOUNTPOINT 2>/dev/null | head -20
     exit 1
 }
-echo "[mount-target] root partition: ${ROOTDEV}"
+echo "[mount-target] root partition candidate: ${ROOTDEV}"
 mount "$ROOTDEV" "$ROOT" || { echo "[mount-target] FATAL: mount ${ROOTDEV} -> ${ROOT} failed"; exit 1; }
-echo "[mount-target] mounted ${ROOTDEV} at ${ROOT}"
+
+# SAFETY: Calamares has just created and formatted the target, so it MUST be
+# empty. Anything else is somebody's existing system and must not be touched.
+# Without this check the "largest unmounted filesystem" heuristic could select
+# an installed OS -- testing with a bogus target had an earlier version of this
+# code pick the running machine's /boot partition.
+_leftover=$(ls -A "$ROOT" 2>/dev/null | grep -v '^lost+found$' | head -5)
+if [ -n "$_leftover" ]; then
+    echo "[mount-target] FATAL: ${ROOTDEV} is not empty -- refusing to use it as the install target"
+    echo "[mount-target]        it contains: $(echo "$_leftover" | tr '\n' ' ')"
+    echo "[mount-target]        Calamares formats the target, so a populated filesystem is not it."
+    umount "$ROOT" 2>/dev/null
+    exit 1
+fi
+echo "[mount-target] mounted ${ROOTDEV} at ${ROOT} (verified empty)"
 
 # ESP: the vfat partition on the same disk.
 DISK=$(lsblk -rno PKNAME "$ROOTDEV" 2>/dev/null | head -1)
@@ -89,6 +103,9 @@ if [ -n "$DISK" ]; then
         findmnt -rno SOURCE | grep -qx "$dev" && continue
         mkdir -p "$ROOT/boot/efi"
         if mount "$dev" "$ROOT/boot/efi"; then
+            # An ESP legitimately may already hold other vendors' bootloaders,
+            # so emptiness is not required here -- but a wildly populated
+            # filesystem is a sign we picked the wrong thing.
             echo "[mount-target] mounted ESP ${dev} at ${ROOT}/boot/efi"
         fi
         break

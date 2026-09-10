@@ -31,10 +31,14 @@ solvionyx_resolve_root() {
         printf '%s\n' "$cand"; return 0
     fi
 
-    # Last resort: the first real on-disk filesystem mounted anywhere but /.
-    cand=$(findmnt -rno TARGET,SOURCE,FSTYPE 2>/dev/null \
-           | awk '$2 ~ /^\/dev\// && $3 ~ /^(ext[234]|btrfs|xfs|f2fs)$/ && $1 != "/" {print $1; exit}')
-    if [ -n "$cand" ]; then printf '%s\n' "$cand"; return 0; fi
+    # NO further fallback, deliberately.
+    #
+    # There used to be a "first real on-disk filesystem mounted anywhere but /"
+    # last resort. Testing with a bogus target showed it selecting the running
+    # machine's /boot partition as the install target -- on a real machine it
+    # could pick any mounted disk, including an existing OS. Refusing is the
+    # only safe answer: mount-target creates the mount when Calamares fails to,
+    # and everything else is a genuine error worth surfacing.
 
     return 1
 }
