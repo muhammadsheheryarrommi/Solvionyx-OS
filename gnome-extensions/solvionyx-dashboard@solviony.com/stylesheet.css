@@ -197,3 +197,118 @@
 .solvionyx-icon-button:focus {
     background-color: rgba(47, 143, 224, 0.16);
 }
+
+/* ── calendar ──────────────────────────────────────────────────────────── */
+
+.solvionyx-calendar {
+    padding-top: 4px;
+}
+
+.solvionyx-calendar-head {
+    font-size: 11px;
+    font-weight: 700;
+    color: #4A5C68;
+    width: 28px;
+    height: 24px;
+    text-align: center;
+}
+
+.solvionyx-calendar-day {
+    font-size: 12px;
+    color: #12202B;
+    width: 28px;
+    height: 26px;
+    text-align: center;
+}
+
+.solvionyx-calendar-today {
+    font-size: 12px;
+    font-weight: 700;
+    color: #FFFFFF;
+    background-color: #2F8FE0;
+    border-radius: 999px;
+    width: 28px;
+    height: 26px;
+    text-align: center;
+}
+
+/* ── focus ─────────────────────────────────────────────────────────────── */
+
+.solvionyx-pill-button {
+    background-color: rgba(18, 32, 43, 0.06);
+    color: #12202B;
+    border-radius: 999px;
+    padding: 8px 18px;
+    font-weight: 600;
+}
+
+.solvionyx-pill-button:hover,
+.solvionyx-pill-button:focus {
+    background-color: rgba(47, 143, 224, 0.18);
+}
+
+.solvionyx-pill-button-active {
+    background-color: #2F8FE0;
+    color: #FFFFFF;
+}
+
+.solvionyx-pill-button-active:hover,
+.solvionyx-pill-button-active:focus {
+    background-color: #75CEEC;
+    color: #12202B;
+}
+
+/* ── tasks ─────────────────────────────────────────────────────────────── */
+
+.solvionyx-task-list {
+    spacing: 6px;
+    min-width: 240px;
+}
+
+.solvionyx-task-row {
+    spacing: 8px;
+}
+
+.solvionyx-task {
+    font-size: 13px;
+    color: #12202B;
+}
+
+.solvionyx-task-done {
+    font-size: 13px;
+    color: #4A5C68;
+}
+
+.solvionyx-check {
+    border-radius: 8px;
+    padding: 3px;
+    color: #4A5C68;
+    background-color: rgba(18, 32, 43, 0.06);
+}
+
+.solvionyx-check:hover {
+    background-color: rgba(47, 143, 224, 0.18);
+}
+
+.solvionyx-check-done {
+    background-color: #3FC97A;
+    color: #FFFFFF;
+}
+
+.solvionyx-check-empty {
+    width: 14px;
+    height: 14px;
+}
+
+.solvionyx-entry {
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(18, 32, 43, 0.12);
+    color: #12202B;
+    padding: 6px 14px;
+    margin-top: 4px;
+}
+
+.solvionyx-entry:focus {
+    border-color: #2F8FE0;
+}

@@ -112,18 +112,29 @@ of scope for M1 and stays whatever GNOME Terminal already defaults to.
 | Icon size | ~40px visual box within the pill, `radius-md` (14px) rounding per icon | Measured proportionally against the 1920px-wide stills |
 | Container | `radius-xl` (28px), `surface-raised` fill at reduced opacity (glass effect) | Matches the frosted look consistently |
 
-**Open conflict, needs your call:** `01-solvionyx-ux.gschema.override` currently
-configures Dash-to-Dock as `dock-position='LEFT'` with `autohide=true`. That is the
-opposite of what every reference still shows. Dash-to-Dock (already the chosen
-extension per the package list) *can* be configured to sit bottom-center,
-always-visible, in two logical groups is harder — Dash-to-Dock is a single continuous
-bar by design; splitting it into two independent pill containers the way the concept
-shows would need either two separate extensions/panel indicators pinned at the same
-y-position, or accepting a single continuous dock as the closest achievable
-approximation. I'd implement the single-bar, bottom-center, always-visible version as
-the faithful-but-achievable version of this, and flag the two-segment split as a
-"concept shows it, theming can't cheaply produce it" item — parallel to the
-`gnome-control-center` limitation below. Confirm before I change the gschema key.
+**Resolved (2026-09-10).** The earlier `dock-position='LEFT'` + `autohide=true`
+configuration is gone. The dock now lives in exactly one place,
+`/etc/dconf/db/local.d/04-solvionyx-dock`: bottom, `dock-fixed=true`,
+`autohide=false`, `intellihide=false`, 40px icons. The duplicate (and disagreeing)
+copy of these keys in `01-solvionyx-ux.gschema.override` was deleted — a dconf
+system database outranks a gschema default, so keeping both meant one of them was
+always a lie.
+
+Two things that were separately broken and are now fixed:
+
+- **Dash-to-Dock was never in `enabled-extensions`.** Installing it is not enabling
+  it; gnome-shell only loads what that key names. Every dock setting above had
+  nothing to configure and the desktop fell back to GNOME's stock edge dash.
+- **The dock's fill colour cannot come from the shell theme.** Dash-to-Dock's
+  `theming.js` applies it as an inline style, which outranks every stylesheet, so
+  it is set through `custom-background-color`/`background-color` in the same
+  local.d file.
+
+**Still a known gap:** the two-segment split. Dash-to-Dock is a single continuous
+bar by design; reproducing the concept's two independent pills would need two
+extensions pinned at the same y-position. The shipped dock is the single-bar,
+bottom-centre, always-visible approximation — parallel to the
+`gnome-control-center` limitation below.
 
 ---
 
@@ -161,6 +172,34 @@ covers only the 14 scoped theming items (boot splash, GRUB, GDM/lock screen, GTK
 theme, icons, dock, launcher, About/branding). Building the Dashboard or a Settings
 replacement is explicitly out of this milestone's scope, not something this file's
 palette/type/spacing tokens are meant to gate.
+
+### 7a. The Dashboard, now built (2026-09-10)
+
+The Dashboard has since been commissioned separately and exists, so the paragraph
+above is history rather than current state. It is a GNOME Shell 43 extension at
+`gnome-extensions/solvionyx-dashboard@solviony.com`, not a theme change — which is
+what "not a reskin" was pointing at all along.
+
+Opened with `<Super>W` or the panel's grid button. Nine cards over three rows:
+
+| Row | Cards | Data source |
+|---|---|---|
+| 1 | Clock, Volume, Performance | `GLib.DateTime`; Gvc mixer; `/proc/stat` + `/proc/meminfo` |
+| 2 | Apps, Media, Battery | `Shell.AppSystem` favourites; MPRIS over D-Bus; UPower |
+| 3 | Calendar, Tasks, Focus | `GLib.DateTime`; the extension's own GSettings; `org.gnome.desktop.notifications` |
+
+Tokens applied: `radius-xl` (28px) for the sheet, `radius-lg` (20px) for cards,
+20px card padding, 16px gaps, Inter — Sections 1–4 above. St's CSS engine has no
+custom properties, so `stylesheet.css` writes the hex values out literally; that
+file is the one place the tokens are duplicated rather than referenced.
+
+Weather is the one card from the reference mockup that is not built. It needs a
+configured location and a provider, neither of which exists on a fresh install,
+so it would ship as an empty box.
+
+Every card degrades rather than failing: no battery in a VM shows "No battery on
+this system", no MPRIS player shows "Nothing playing". Card construction is
+individually wrapped, so one broken source cannot take the sheet down.
 
 ---
 

@@ -6,11 +6,13 @@
  * Design tokens come from design/AURORA-DESIGN.md: radius-lg 20px for cards,
  * radius-xl 28px for the sheet, 20px card padding, 16px gaps, Inter.
  *
- * Every widget reads REAL data (Gvc for volume, /proc for CPU and memory,
- * UPower for battery, MPRIS for media). Each one is constructed inside a
- * try/catch and degrades to a placeholder line on failure, so one unavailable
- * source -- no battery in a VM, no media player running -- cannot take the
- * whole dashboard down with it.
+ * Every widget reads REAL data: Gvc for volume, /proc/stat and /proc/meminfo
+ * for CPU and memory, UPower for battery, MPRIS over D-Bus for media,
+ * Shell.AppSystem for pinned apps, GLib.DateTime for the clock and calendar,
+ * org.gnome.desktop.notifications for Do Not Disturb, and this extension's own
+ * GSettings for tasks. Each card is constructed inside a try/catch and degrades
+ * to a placeholder line on failure, so one unavailable source -- no battery in
+ * a VM, no media player running -- cannot take the whole dashboard down.
  */
 
 const { GObject, St, Clutter, GLib, Gio, Shell } = imports.gi;
@@ -19,9 +21,17 @@ const PanelMenu = imports.ui.panelMenu;
 const ModalDialog = imports.ui.modalDialog;
 const ExtensionUtils = imports.misc.extensionUtils;
 
-const Me = ExtensionUtils.getCurrentExtension();
-
 // ── helpers ──────────────────────────────────────────────────────────────────
+
+// The live dashboard, set by the extension object in enable(). Cards use
+// closeDashboard() to dismiss the sheet after acting (launching an app, say)
+// without holding a reference to it.
+let _dashboard = null;
+
+function closeDashboard() {
+    if (_dashboard)
+        _dashboard.close();
+}
 
 const _decoder = new TextDecoder('utf-8');
 
@@ -400,7 +410,7 @@ class SolvionyxAppsCard extends Card {
                 btn.set_child(app.create_icon_texture(40));
                 btn.connect('clicked', () => {
                     app.activate();
-                    if (Me._dashboard) Me._dashboard.close();
+                    closeDashboard();
                 });
                 grid.add_child(btn);
             }
@@ -408,6 +418,220 @@ class SolvionyxAppsCard extends Card {
         } catch (e) {
             this.setUnavailable('App list unavailable');
         }
+    }
+});
+
+// ── calendar ─────────────────────────────────────────────────────────────────
+
+var CalendarCard = GObject.registerClass(
+class SolvionyxCalendarCard extends Card {
+    _init() {
+        super._init('Calendar');
+        this._month = GLib.DateTime.new_now_local();
+        this._grid = new St.Widget({
+            layout_manager: new Clutter.GridLayout(),
+            style_class: 'solvionyx-calendar',
+        });
+        this.content.add_child(this._grid);
+        this._draw();
+    }
+
+    _draw() {
+        this._grid.destroy_all_children();
+        const layout = this._grid.layout_manager;
+        this.setBadge(this._month.format('%B %Y'));
+
+        // GLib weekdays run Monday=1..Sunday=7, matching a Monday-first grid.
+        const names = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+        names.forEach((n, i) => {
+            layout.attach(new St.Label({
+                text: n,
+                style_class: 'solvionyx-calendar-head',
+            }), i, 0, 1, 1);
+        });
+
+        const first = GLib.DateTime.new_local(
+            this._month.get_year(), this._month.get_month(), 1, 0, 0, 0);
+        const offset = first.get_day_of_week() - 1;
+        const daysInMonth = first.add_months(1).add_days(-1).get_day_of_month();
+
+        const today = GLib.DateTime.new_now_local();
+        const isThisMonth = today.get_year() === first.get_year() &&
+                            today.get_month() === first.get_month();
+
+        for (let day = 1; day <= daysInMonth; day++) {
+            const cell = offset + day - 1;
+            const label = new St.Label({
+                text: `${day}`,
+                style_class: isThisMonth && day === today.get_day_of_month()
+                    ? 'solvionyx-calendar-today'
+                    : 'solvionyx-calendar-day',
+            });
+            layout.attach(label, cell % 7, Math.floor(cell / 7) + 1, 1, 1);
+        }
+    }
+});
+
+// ── focus (do not disturb) ───────────────────────────────────────────────────
+
+var FocusCard = GObject.registerClass(
+class SolvionyxFocusCard extends Card {
+    _init() {
+        super._init('Focus');
+        try {
+            // show-banners=false is exactly what GNOME's own "Do Not Disturb"
+            // toggle writes, so this stays in sync with the Quick Settings one.
+            this._settings = new Gio.Settings({
+                schema_id: 'org.gnome.desktop.notifications',
+            });
+            this._label = new St.Label({ style_class: 'solvionyx-row-label' });
+            this.content.add_child(this._label);
+
+            this._button = new St.Button({ style_class: 'solvionyx-pill-button' });
+            this._button.connect('clicked', () => {
+                this._settings.set_boolean(
+                    'show-banners', !this._settings.get_boolean('show-banners'));
+            });
+            this.content.add_child(this._button);
+
+            this._id = this._settings.connect('changed::show-banners', () => this._sync());
+            this._sync();
+        } catch (e) {
+            this.setUnavailable('Notification settings unavailable');
+        }
+    }
+
+    _sync() {
+        const quiet = !this._settings.get_boolean('show-banners');
+        this._label.text = quiet ? 'Do Not Disturb is on' : 'Notifications are showing';
+        this._button.label = quiet ? 'Turn off' : 'Turn on Do Not Disturb';
+        this._button.remove_style_class_name('solvionyx-pill-button-active');
+        if (quiet)
+            this._button.add_style_class_name('solvionyx-pill-button-active');
+    }
+
+    destroy() {
+        try { if (this._settings && this._id) this._settings.disconnect(this._id); } catch (e) {}
+        super.destroy();
+    }
+});
+
+// ── tasks ────────────────────────────────────────────────────────────────────
+
+var TasksCard = GObject.registerClass(
+class SolvionyxTasksCard extends Card {
+    _init() {
+        super._init('Tasks');
+        this._settings = ExtensionUtils.getSettings();
+
+        this._list = new St.BoxLayout({
+            style_class: 'solvionyx-task-list',
+            vertical: true,
+            x_expand: true,
+        });
+        this.content.add_child(this._list);
+
+        this._entry = new St.Entry({
+            style_class: 'solvionyx-entry',
+            hint_text: 'Add a task…',
+            can_focus: true,
+            x_expand: true,
+        });
+        this._entry.clutter_text.connect('activate', () => this._add());
+        this.content.add_child(this._entry);
+
+        this._id = this._settings.connect('changed::tasks', () => this._draw());
+        this._draw();
+    }
+
+    _add() {
+        const text = this._entry.get_text().trim();
+        if (!text)
+            return;
+        const tasks = this._settings.get_strv('tasks');
+        tasks.push(`0:${text}`);
+        this._settings.set_strv('tasks', tasks);
+        this._entry.set_text('');
+    }
+
+    _draw() {
+        this._list.destroy_all_children();
+        const tasks = this._settings.get_strv('tasks');
+        if (tasks.length === 0) {
+            this._list.add_child(new St.Label({
+                text: 'Nothing on the list',
+                style_class: 'solvionyx-muted',
+            }));
+            this.setBadge(null);
+            return;
+        }
+
+        const open = tasks.filter(t => !t.startsWith('1:')).length;
+        this.setBadge(`${open} open`);
+
+        // Only the first few fit the card; the rest stay in the setting.
+        tasks.slice(0, 5).forEach((raw, index) => {
+            const done = raw.startsWith('1:');
+            const text = raw.slice(2);
+            const row = new St.BoxLayout({ style_class: 'solvionyx-task-row' });
+
+            // Unchecked is a bordered empty box drawn in CSS, not an icon:
+            // Adwaita ships object-select-symbolic but no plain unchecked
+            // checkbox, and a missing icon name renders as a blank gap with
+            // no hint that anything is wrong.
+            const check = new St.Button({
+                style_class: done
+                    ? 'solvionyx-check solvionyx-check-done'
+                    : 'solvionyx-check',
+            });
+            if (done) {
+                check.set_child(new St.Icon({
+                    icon_name: 'object-select-symbolic',
+                    icon_size: 14,
+                }));
+            } else {
+                check.set_child(new St.Widget({ style_class: 'solvionyx-check-empty' }));
+            }
+            check.connect('clicked', () => this._toggle(index));
+            row.add_child(check);
+
+            row.add_child(new St.Label({
+                text,
+                style_class: done ? 'solvionyx-task-done' : 'solvionyx-task',
+                x_expand: true,
+            }));
+
+            const remove = new St.Button({
+                style_class: 'solvionyx-icon-button',
+                child: new St.Icon({ icon_name: 'window-close-symbolic', icon_size: 12 }),
+            });
+            remove.connect('clicked', () => this._remove(index));
+            row.add_child(remove);
+
+            this._list.add_child(row);
+        });
+    }
+
+    _toggle(index) {
+        const tasks = this._settings.get_strv('tasks');
+        if (index >= tasks.length)
+            return;
+        const done = tasks[index].startsWith('1:');
+        tasks[index] = `${done ? '0' : '1'}:${tasks[index].slice(2)}`;
+        this._settings.set_strv('tasks', tasks);
+    }
+
+    _remove(index) {
+        const tasks = this._settings.get_strv('tasks');
+        if (index >= tasks.length)
+            return;
+        tasks.splice(index, 1);
+        this._settings.set_strv('tasks', tasks);
+    }
+
+    destroy() {
+        try { if (this._settings && this._id) this._settings.disconnect(this._id); } catch (e) {}
+        super.destroy();
     }
 });
 
@@ -424,10 +648,11 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
         head.add_child(new St.Label({ text: 'Dashboard', style_class: 'solvionyx-sheet-title' }));
         sheet.add_child(head);
 
-        // Two rows of cards, 16px gaps per AURORA-DESIGN.md Sec 3.
+        // Three rows of cards, 16px gaps per AURORA-DESIGN.md Sec 3.
         this._cards = [];
         const row1 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
         const row2 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
+        const row3 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
 
         const add = (row, Klass) => {
             try {
@@ -446,9 +671,13 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
         add(row2, AppsCard);
         add(row2, MediaCard);
         add(row2, BatteryCard);
+        add(row3, CalendarCard);
+        add(row3, TasksCard);
+        add(row3, FocusCard);
 
         sheet.add_child(row1);
         sheet.add_child(row2);
+        sheet.add_child(row3);
         this.contentLayout.add_child(sheet);
 
         this.addButton({
@@ -495,17 +724,15 @@ class SolvionyxIndicator extends PanelMenu.Button {
 class SolvionyxDashboardExtension {
     enable() {
         this._settings = ExtensionUtils.getSettings();
-        this._dashboard = null;
 
         this._toggle = () => {
-            if (!this._dashboard)
-                this._dashboard = new Dashboard();
-            Me._dashboard = this._dashboard;
-            if (this._dashboard.state === ModalDialog.State.OPENED ||
-                this._dashboard.state === ModalDialog.State.OPENING)
-                this._dashboard.close();
+            if (!_dashboard)
+                _dashboard = new Dashboard();
+            if (_dashboard.state === ModalDialog.State.OPENED ||
+                _dashboard.state === ModalDialog.State.OPENING)
+                _dashboard.close();
             else
-                this._dashboard.open();
+                _dashboard.open();
         };
 
         if (this._settings.get_boolean('show-indicator')) {
@@ -513,20 +740,25 @@ class SolvionyxDashboardExtension {
             Main.panel.addToStatusArea('solvionyx-dashboard', this._indicator, 0, 'right');
         }
 
-        // Keyboard shortcut (default <Super>w).
-        Main.wm.addKeybinding('toggle-dashboard', this._settings,
-            imports.gi.Meta.KeyBindingFlags.NONE,
-            Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
-            this._toggle);
+        // Keyboard shortcut (default <Super>w). A clash with an existing
+        // binding must not stop the panel button from working, so this is
+        // allowed to fail on its own.
+        try {
+            Main.wm.addKeybinding('toggle-dashboard', this._settings,
+                imports.gi.Meta.KeyBindingFlags.NONE,
+                Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
+                this._toggle);
+        } catch (e) {
+            logError(e, '[solvionyx-dashboard] could not register <Super>W');
+        }
     }
 
     disable() {
         try { Main.wm.removeKeybinding('toggle-dashboard'); } catch (e) {}
-        if (this._dashboard) {
-            try { this._dashboard.close(); } catch (e) {}
-            try { this._dashboard.destroy(); } catch (e) {}
-            this._dashboard = null;
-            Me._dashboard = null;
+        if (_dashboard) {
+            try { _dashboard.close(); } catch (e) {}
+            try { _dashboard.destroy(); } catch (e) {}
+            _dashboard = null;
         }
         if (this._indicator) {
             this._indicator.destroy();

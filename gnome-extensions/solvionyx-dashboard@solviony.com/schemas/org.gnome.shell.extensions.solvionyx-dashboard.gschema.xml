@@ -7,6 +7,15 @@
       <summary>Toggle the dashboard</summary>
       <description>Keyboard shortcut that opens and closes the Solvionyx dashboard.</description>
     </key>
+    <key name="tasks" type="as">
+      <default>[]</default>
+      <summary>Dashboard task list</summary>
+      <description>
+        Each entry is one task, prefixed with "1:" when done and "0:" when not,
+        e.g. "0:Buy milk". A prefix rather than a second key so a task and its
+        state cannot drift out of sync.
+      </description>
+    </key>
     <key name="show-indicator" type="b">
       <default>true</default>
       <summary>Show the panel indicator</summary>
