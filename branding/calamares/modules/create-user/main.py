@@ -21,6 +21,38 @@ def pretty_name():
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
+def _deobscure(text):
+    """Reverse Calamares' String::obscure().
+
+    The users module stores the password as
+        gs->insert("password", Calamares::String::obscure(userPassword()))
+    so globalstorage never holds plaintext. obscure() maps each character
+    with codepoint > 0x21 to (0x1001F - codepoint) and leaves anything <= 0x21
+    alone, which makes it an involution -- applying it again restores the
+    original.
+    """
+    out = []
+    for ch in text:
+        cp = ord(ch)
+        out.append(ch if cp <= 0x21 else chr(0x1001F - cp))
+    return "".join(out)
+
+
+def _read_password(gs):
+    """Get the plaintext password out of globalstorage.
+
+    The key is "password", NOT "userPassword" -- reading the wrong key
+    returned nothing, so this module wrote "!" into /etc/shadow and every
+    installed system had a locked account that rejected the password set
+    during installation.
+    """
+    raw = gs.value("password")
+    if raw:
+        return _deobscure(raw)
+    # Older/alternative key, stored in the clear.
+    return gs.value("userPassword") or ""
+
+
 def _hash_password(password):
     """Hash password with SHA-512 using openssl (runs on live host, no chroot)."""
     r = subprocess.run(
@@ -109,8 +141,8 @@ def run():
     gs = libcalamares.globalstorage
 
     root      = gs.value("rootMountPoint")
-    username  = (gs.value("loginName") or gs.value("username") or "").strip()
-    password  = gs.value("userPassword") or ""
+    username  = (gs.value("username") or gs.value("loginName") or "").strip()
+    password  = _read_password(gs)
     full_name = (gs.value("fullname") or username or "Solvionyx User").strip()
 
     if not root:
@@ -156,7 +188,16 @@ def run():
         f"{username}:x:{uid}:{gid}:{full_name}:/home/{username}:/bin/bash")
 
     # ── 6. Write /etc/shadow entry ────────────────────────────────────────────
-    pw_hash = _hash_password(password) if password else "!"
+    if not password:
+        return ("No password for the new account",
+                "Calamares did not provide a password for {!r}. Refusing to write a "
+                "locked account -- that produces a system nobody can log in to."
+                .format(username))
+    pw_hash = _hash_password(password)
+    if not pw_hash or not pw_hash.startswith("$"):
+        return ("Could not hash the password",
+                "Password hashing produced {!r}, which is not a valid crypt hash."
+                .format(pw_hash))
     _append_line(shadow_file, f"{username}:{pw_hash}:19000:0:99999:7:::")
 
     # ── 7. Create home dir from /etc/skel ─────────────────────────────────────

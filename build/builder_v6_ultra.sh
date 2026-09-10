@@ -979,6 +979,17 @@ if [ ! -f "$AURORA_BG" ]; then
   [ -n "$ALT" ] && AURORA_BG="$ALT"
 fi
 
+# WITHOUT THIS FILE EVERYTHING IN gdm.d IS IGNORED.
+# dconf only reads a system database if a profile names it. Debian ships
+# /etc/dconf/profile/user but NO /etc/dconf/profile/gdm, so every key written
+# to /etc/dconf/db/gdm.d -- including the login-screen logo -- was silently
+# discarded and Debian's own vendor logo kept showing on the greeter.
+mkdir -p /etc/dconf/profile
+cat > /etc/dconf/profile/gdm <<'GDMPROF'
+user-db:user
+system-db:gdm
+GDMPROF
+
 mkdir -p /etc/dconf/db/gdm.d
 
 cat > /etc/dconf/db/gdm.d/02-solvionyx-visuals <<EOL
@@ -1009,6 +1020,21 @@ name='Solvionyx-Aurora'
 gtk-theme='Solvionyx-Aurora'
 icon-theme='Solvionyx-Aurora'
 EOL
+
+# /etc/gdm3/greeter.dconf-defaults ships
+#   logo='/usr/share/images/vendor-logos/logo-text-version-64.png'
+# which is Debian's. Point it at ours, and replace the vendor-logo files
+# themselves so anything else reading that path gets Solvionyx too.
+if [ -f /etc/gdm3/greeter.dconf-defaults ]; then
+  sed -i "s|^#*logo=.*|logo='/usr/share/pixmaps/solvionyx.png'|" /etc/gdm3/greeter.dconf-defaults
+  grep -q "^logo='/usr/share/pixmaps/solvionyx.png'" /etc/gdm3/greeter.dconf-defaults || \
+    printf "\nlogo='/usr/share/pixmaps/solvionyx.png'\n" >> /etc/gdm3/greeter.dconf-defaults
+fi
+if [ -d /usr/share/images/vendor-logos ] && [ -f /usr/share/pixmaps/solvionyx.png ]; then
+  for _v in /usr/share/images/vendor-logos/*; do
+    [ -f "$_v" ] && cp -f /usr/share/pixmaps/solvionyx.png "$_v" 2>/dev/null || true
+  done
+fi
 
 dconf update || true
 
