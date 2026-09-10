@@ -2,6 +2,7 @@
 import os
 import sys
 import subprocess
+import json
 from PyQt5 import QtWidgets, uic
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -76,8 +77,87 @@ class WelcomeApp(QtWidgets.QMainWindow):
         self.storeButton.clicked.connect(self.open_store)
         self.supportButton.clicked.connect(self.open_support)
 
+        # Solviony ID sign-in -- the first-boot Welcome screen is where the user
+        # is meant to sign in to their Solviony account. The sign-in dialog was
+        # built in Milestone 2 (solviony_id.qt_widgets) but nothing ever invoked
+        # it, so the entry point simply did not exist in the shipped OS.
+        self._inject_solviony_id()
+
         # Add a “Finish Setup” button dynamically if UI doesn't have it
         self._inject_finish_setup()
+
+    # ── Solviony ID ──────────────────────────────────────────────────────────
+
+    def _solviony_id_status(self):
+        """Signed-in state, via the CLI so no GLib main loop is shared with Qt.
+
+        Mirrors the pattern Control Center already uses for the same reason.
+        Returns a dict; empty when unknown or not signed in.
+        """
+        try:
+            r = subprocess.run(["solviony-id", "status", "--json"],
+                               capture_output=True, text=True, timeout=5)
+            if r.returncode == 0 and r.stdout.strip():
+                return json.loads(r.stdout)
+        except Exception:
+            pass
+        return {}
+
+    def _inject_solviony_id(self):
+        st = self._solviony_id_status()
+        signed_in = bool(st.get("signed_in") or st.get("authenticated"))
+        who = st.get("email") or st.get("username") or st.get("name") or ""
+
+        self.solvionyIdButton = QtWidgets.QPushButton()
+        self.solvionyIdButton.setMinimumHeight(40)
+        self._refresh_solviony_id_button(signed_in, who)
+        self.solvionyIdButton.clicked.connect(self.open_solviony_id)
+
+        for name in ("buttonsLayout", "mainLayout", "verticalLayout", "contentLayout"):
+            layout = getattr(self, name, None)
+            if layout is not None:
+                try:
+                    layout.addWidget(self.solvionyIdButton)
+                    return
+                except Exception:
+                    pass
+        try:
+            cw = self.centralWidget()
+            if cw and cw.layout():
+                cw.layout().addWidget(self.solvionyIdButton)
+        except Exception:
+            pass
+
+    def _refresh_solviony_id_button(self, signed_in, who=""):
+        if signed_in:
+            self.solvionyIdButton.setText(
+                f"Solviony ID — signed in as {who}" if who else "Solviony ID — signed in")
+        else:
+            self.solvionyIdButton.setText("Sign in with Solviony ID")
+
+    def open_solviony_id(self):
+        """Open the Milestone 2 device-flow sign-in dialog."""
+        try:
+            sys.path.insert(0, "/usr/lib/solvionyx")
+            from solviony_id.qt_widgets import run_standalone_sign_in_dialog
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(
+                self, "Solviony ID",
+                "The Solviony ID sign-in component is not available on this "
+                f"system.\n\n{e}")
+            return
+
+        try:
+            ok = run_standalone_sign_in_dialog(self)
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(self, "Solviony ID",
+                                          f"Sign-in could not be completed.\n\n{e}")
+            return
+
+        if ok:
+            st = self._solviony_id_status()
+            self._refresh_solviony_id_button(
+                True, st.get("email") or st.get("username") or "")
 
     def _inject_finish_setup(self):
         """

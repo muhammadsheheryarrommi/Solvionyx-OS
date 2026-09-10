@@ -1821,6 +1821,25 @@ sudo rm -f "$CHROOT_DIR/usr/share/gnome-control-center/pixmaps/debian-logo.png" 
 # icon theme for a distributor mark rendered Debian's.
 sudo find "$CHROOT_DIR/usr/share/icons" -iname '*debian*' -delete 2>/dev/null || true
 
+# ...and it also survived in pixmaps and desktop-base, which is where the red
+# swirl used as the login-screen user avatar came from. Replace rather than
+# delete: other packages reference these paths, and a missing file renders as a
+# broken image while a replaced one just shows the Solvionyx mark.
+if [ -f "$CHROOT_DIR/usr/share/pixmaps/solvionyx.png" ]; then
+  for _d in "$CHROOT_DIR"/usr/share/pixmaps/debian*.png \
+            "$CHROOT_DIR"/usr/share/desktop-base/debian-logos/*.png \
+            "$CHROOT_DIR"/usr/share/desktop-base/debian-logos/*.svg; do
+    [ -f "$_d" ] && sudo cp -f "$CHROOT_DIR/usr/share/pixmaps/solvionyx.png" "$_d" 2>/dev/null || true
+  done
+fi
+# Default user avatar: without this the greeter falls back to desktop-base's
+# Debian swirl for an account with no chosen picture.
+sudo install -d "$CHROOT_DIR/usr/share/pixmaps/faces"
+if [ -f "$CHROOT_DIR/usr/share/pixmaps/solvionyx.png" ]; then
+  sudo cp -f "$CHROOT_DIR/usr/share/pixmaps/solvionyx.png" \
+    "$CHROOT_DIR/usr/share/pixmaps/faces/solvionyx.png" 2>/dev/null || true
+fi
+
 # Debian's own Plymouth theme -- unused once solvionyx is the default, but it is
 # still selectable and still carries Debian artwork.
 sudo rm -rf "$CHROOT_DIR/usr/share/plymouth/themes/debian-theme" || true
