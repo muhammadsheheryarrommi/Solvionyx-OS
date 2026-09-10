@@ -26,18 +26,32 @@ night-light-temperature=3700
 [org.gnome.shell.extensions.user-theme]
 name='Solvionyx-Aurora'
 
+# Every extension the Aurora desktop depends on has to be listed here.
+# Installing an extension under /usr/share/gnome-shell/extensions does NOT
+# enable it -- gnome-shell only loads what this key names. Dash-to-Dock was
+# missing from this list, which meant the dock configuration in
+# /etc/dconf/db/local.d/04-solvionyx-dock had nothing to configure and the
+# desktop fell back to GNOME's stock edge dash.
 [org.gnome.shell]
-enabled-extensions=['user-theme@gnome-shell-extensions.gcampax.github.com']
+enabled-extensions=['user-theme@gnome-shell-extensions.gcampax.github.com', 'dash-to-dock@micxgx.gmail.com', 'solvionyx-dashboard@solviony.com']
 disable-user-extensions=false
 
-# Dock behavior via Dash-to-Dock: bottom-center, always visible, one
-# continuous bar -- see design/AURORA-DESIGN.md Sec 5 for why this is the
-# achievable approximation of the concept's two-segment split.
-[org.gnome.shell.extensions.dash-to-dock]
-dock-position='BOTTOM'
-autohide=false
-dash-max-icon-size=40
-click-action='minimize'
-show-trash=true
-show-mounts=true
-extend-height=false
+# Dash-to-Dock's own settings are NOT duplicated here. They live in
+# /etc/dconf/db/local.d/04-solvionyx-dock, which is a dconf system database
+# and therefore wins over any default set in a gschema override. Two copies
+# of these keys existed and disagreed (show-trash/show-mounts/click-action);
+# local.d is the single source of truth. See design/AURORA-DESIGN.md Sec 5.
+
+# No [org.gnome.shell.extensions.solvionyx-dashboard] section here on purpose:
+# it would be inert. That schema is not installed into
+# /usr/share/glib-2.0/schemas -- it ships inside the extension's own schemas/
+# directory. extensionUtils.getSettings() builds its source from that
+# directory (chained to the default source), so it resolves the schema from
+# the extension's own gschemas.compiled, which is compiled from the XML alone
+# and never sees an override file living in another directory. The extension's
+# schema is therefore the single source of truth for its own defaults.
+#
+# (Checked on glib 2.80: an override section naming an uninstalled schema, or
+# an unknown key inside an installed one, is skipped individually and leaves
+# the rest of the file applied -- exit 0, no --strict. So this omission is
+# about the section having no effect, not about it being dangerous.)

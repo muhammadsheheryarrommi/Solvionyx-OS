@@ -4,9 +4,14 @@ Name=Solvionyx Aurora
 Comment=Solvionyx OS Aurora theme -- tokens derived from design/AURORA-DESIGN.md
 Encoding=UTF-8
 
+# MetacityTheme must name a theme that exists on disk: this package ships
+# gtk-3.0/ and gnome-shell/ only, with no metacity-1/, so it points at
+# Adwaita. IconTheme stays Solvionyx-Aurora -- that one is a real, separate
+# package installed to /usr/share/icons/Solvionyx-Aurora (inherits Papirus,
+# which the image also installs).
 [X-GNOME-Metatheme]
 GtkTheme=Solvionyx-Aurora
-MetacityTheme=Solvionyx-Aurora
+MetacityTheme=Adwaita
 IconTheme=Solvionyx-Aurora
 CursorTheme=Adwaita
 ButtonLayout=menu:minimize,maximize,close

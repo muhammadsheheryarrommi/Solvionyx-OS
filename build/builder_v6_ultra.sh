@@ -60,8 +60,42 @@ SIGNED_NAME="secureboot-${ISO_NAME}.iso"
 ###############################################################################
 # PATHS (repo-relative)
 ###############################################################################
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SCRIPT_DIR="${SOLVIONYX_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+REPO_ROOT="${SOLVIONYX_REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+
+###############################################################################
+# RUN FROM AN IMMUTABLE SNAPSHOT OF THIS SCRIPT
+###############################################################################
+# bash does not load a script into memory: it keeps the file open on a
+# descriptor and reads more of it as execution advances (see /proc/<pid>/fdinfo
+# -- the offset climbs through the run). Editing this file while a build is in
+# flight therefore shifts every byte after the cursor underneath the running
+# shell, which silently skips or garbles whatever it has not read yet.
+#
+# That is not hypothetical: on 2026-09-10 an edit that inserted a new install
+# step mid-build made bash step straight over the inserted block -- the build
+# logged the step before it and the step after it, and the extension it was
+# supposed to install was simply absent from the chroot. No error, no warning,
+# and an ISO that matched no single version of this script.
+#
+# Re-exec from a private copy so the tracked file can be edited freely while a
+# build runs. SCRIPT_DIR/REPO_ROOT are handed down because BASH_SOURCE points
+# at the snapshot in /tmp after the exec.
+if [ -z "${SOLVIONYX_BUILD_SNAPSHOT:-}" ]; then
+  # X's at the END of the template: GNU mktemp accepts them mid-name, BSD
+  # mktemp (macOS) does not and would hand back the literal template.
+  _snapshot="$(mktemp "${TMPDIR:-/var/tmp}/solvionyx-builder-XXXXXXXX")"
+  cat "${BASH_SOURCE[0]}" > "$_snapshot"
+  chmod 700 "$_snapshot"
+  export SOLVIONYX_BUILD_SNAPSHOT="$_snapshot"
+  export SOLVIONYX_SCRIPT_DIR="$SCRIPT_DIR"
+  export SOLVIONYX_REPO_ROOT="$REPO_ROOT"
+  log "Running from snapshot $_snapshot (source: ${BASH_SOURCE[0]})"
+  exec bash "$_snapshot" "$@"
+fi
+# The snapshot is deleted by umount_chroot_fs, which the EXIT trap installed
+# further down already calls. Setting a second EXIT trap here would just be
+# replaced by that one.
 
 BRANDING_SRC="$REPO_ROOT/branding"
 CALAMARES_SRC="$REPO_ROOT/branding/calamares"
@@ -125,6 +159,11 @@ umount_chroot_fs() {
   sudo umount -lf "$CHROOT_DIR/proc"    2>/dev/null || true
   sudo umount -lf "$CHROOT_DIR/dev/pts" 2>/dev/null || true
   sudo umount -lf "$CHROOT_DIR/dev"     2>/dev/null || true
+  # Also the /tmp snapshot this run is executing from (see the re-exec guard
+  # near the top). Safe to unlink while running: the kernel keeps the open
+  # descriptor alive until the process exits.
+  [ -n "${SOLVIONYX_BUILD_SNAPSHOT:-}" ] && rm -f "$SOLVIONYX_BUILD_SNAPSHOT"
+  return 0
 }
 
 trap 'umount_chroot_fs; fail "Build failed at line $LINENO"' ERR
@@ -732,6 +771,35 @@ else
   log "✗ WARNING: $BRANDING_SRC/icon-theme/Solvionyx-Aurora not found"
 fi
 
+###############################################################################
+# SOLVIONYX GNOME SHELL EXTENSIONS (widgets dashboard)
+###############################################################################
+if [ "$EDITION" = "gnome" ]; then
+  log "Installing Solvionyx GNOME Shell extensions"
+  for _ext in solvionyx-dashboard@solviony.com; do
+    _src="$REPO_ROOT/gnome-extensions/$_ext"
+    [ -d "$_src" ] || fail "Missing shell extension: gnome-extensions/$_ext"
+    _dst="$CHROOT_DIR/usr/share/gnome-shell/extensions/$_ext"
+    sudo install -d "$_dst"
+    sudo cp -a "$_src/." "$_dst/"
+    # Strip macOS AppleDouble siblings. They appear whenever this tree has
+    # been through a plain tar on a Mac, and gnome-shell would try to read
+    # ._metadata.json as an extension manifest.
+    sudo find "$_dst" -name '._*' -delete
+    # metadata.json must declare the shell-version this image actually runs, or
+    # gnome-shell silently refuses to load the extension -- no error anywhere
+    # the user would see, the widgets just never appear. Read the version
+    # straight out of the chroot's dpkg status (no chroot call needed) and
+    # fail the build on a mismatch rather than shipping a dead extension.
+    _shellver="$(sudo awk '/^Package: gnome-shell$/{f=1} f&&/^Version: /{print $2; exit}' \
+      "$CHROOT_DIR/var/lib/dpkg/status" | sed 's/^[0-9]*://' | cut -d. -f1)"
+    [ -n "$_shellver" ] || fail "Could not determine gnome-shell version in the chroot"
+    grep -q "\"$_shellver\"" "$_src/metadata.json" || \
+      fail "$_ext declares no support for GNOME Shell $_shellver (see its metadata.json)"
+    log "  installed $_ext (GNOME Shell $_shellver)"
+  done
+fi
+
 if [ "$EDITION" = "gnome" ]; then
   sudo install -d "$CHROOT_DIR/usr/share/glib-2.0/schemas"
   sudo cp "$BRANDING_SRC/gnome/"*.override "$CHROOT_DIR/usr/share/glib-2.0/schemas/" 2>/dev/null || true
@@ -740,6 +808,16 @@ set -e
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
 gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 gtk-update-icon-cache -f /usr/share/icons/Solvionyx-Aurora >/dev/null 2>&1 || true
+
+# Each extension carries its own schemas/ dir. extensionUtils.getSettings()
+# reads it directly when it exists, but only if it has been compiled --
+# an uncompiled schemas/ dir makes getSettings() throw and the extension
+# fails to enable.
+for d in /usr/share/gnome-shell/extensions/*/schemas; do
+  [ -d "$d" ] || continue
+  ls "$d"/*.gschema.xml >/dev/null 2>&1 || continue
+  glib-compile-schemas "$d" || exit 1
+done
 EOF
 fi
 
@@ -1000,8 +1078,8 @@ disable-user-list=false
 [org/gnome/desktop/background]
 picture-uri='file://$AURORA_BG'
 picture-uri-dark='file://$AURORA_BG'
-primary-color='#081a33'
-secondary-color='#081a33'
+primary-color='#1D6CA7'
+secondary-color='#1D6CA7'
 EOL
 
 # GDM's greeter is its own gnome-shell process with its own dconf profile --
@@ -1038,29 +1116,14 @@ fi
 
 dconf update || true
 
-mkdir -p /etc/gnome-shell
-cat > /etc/gnome-shell/solvionyx-gdm.css <<EOL
-#lockDialogGroup {
-  background: #081a33 url("file://$AURORA_BG");
-  background-size: cover;
-  background-repeat: no-repeat;
-  background-position: center;
-}
-.login-dialog {
-  background-color: rgba(8, 26, 51, 0.55);
-  border-radius: 14px;
-}
-#lockDialogGroup .login-dialog::before {
-  content: "";
-  display: block;
-  height: 96px;
-  margin-bottom: 20px;
-  background-image: url("file://$LOGO");
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: contain;
-}
-EOL
+# NOTE: earlier revisions wrote /etc/gnome-shell/solvionyx-gdm.css here (and
+# again, with a different palette, further down). Nothing ever read that file:
+# gnome-shell does not scan /etc/gnome-shell for stylesheets, and the greeter
+# gets its theme from the User Themes extension via the gdm.d keys above. The
+# logo half could not have worked either -- St's CSS engine has no ::before or
+# `content` support. All of that styling now lives in the real theme file,
+# branding/gtk-theme/Solvionyx-Aurora/gnome-shell/gnome-shell.css, and the
+# greeter logo comes from org.gnome.login-screen's `logo` key.
 
 # WITHOUT THIS FILE NOTHING IN local.d IS EVER READ.
 # dconf only consults a system database if the user profile names it. Debian
@@ -1079,42 +1142,66 @@ cat > /etc/dconf/db/local.d/02-solvionyx-desktop <<EOL
 [org/gnome/desktop/background]
 picture-uri='file://$AURORA_BG'
 picture-uri-dark='file://$AURORA_BG'
-primary-color='#0a1a26'
-secondary-color='#061019'
+primary-color='#1D6CA7'
+secondary-color='#3E90BD'
 picture-options='zoom'
 
 [org/gnome/desktop/screensaver]
 picture-uri='file://$AURORA_BG'
-primary-color='#0a1a26'
+primary-color='#1D6CA7'
 EOL
 
 # Dock / panel styling -- a floating, centred, translucent dock rather than
 # GNOME's stock edge-to-edge dash.
 cat > /etc/dconf/db/local.d/04-solvionyx-dock <<'EOL'
+# Dock per design/AURORA-DESIGN.md Sec 5: bottom, floating, ALWAYS VISIBLE.
+#
+# An earlier revision of this file set autohide/intellihide true. The signed-off
+# spec is explicit that the dock never hides ("No still shows it hidden or
+# partially retracted"), so that was wrong and is corrected here.
+#
+# The concept shows TWO separate pill containers (clock/weather left, apps
+# right). Dash-to-Dock is a single continuous bar by design and cannot cheaply
+# be split, so this is the faithful-but-achievable single-bar version, as
+# AURORA-DESIGN.md itself proposes. The two-segment split stays a known gap.
 [org/gnome/shell/extensions/dash-to-dock]
 dock-position='BOTTOM'
 extend-height=false
-dock-fixed=false
-autohide=true
-autohide-in-fullscreen=true
-intellihide=true
-intellihide-mode='FOCUS_APPLICATION_WINDOWS'
+dock-fixed=true
+autohide=false
+intellihide=false
 require-pressure-to-show=false
-show-delay=0.15
-hide-delay=0.25
-dash-max-icon-size=48
+
+# ~40px icon box within the pill (AURORA-DESIGN.md Sec 5).
+dash-max-icon-size=40
 icon-size-fixed=true
+
+# Glass: Aurora surface-raised at reduced opacity.
+#
+# Dash-to-Dock paints the dash background from JS (theming.js applies an
+# inline background-color), so an inline style always beats anything the
+# shell theme CSS says. The colour therefore has to be set here, via
+# custom-background-color, not in gnome-shell.css.
+#
+# min-alpha/max-alpha only apply to transparency-mode='DYNAMIC'; with FIXED
+# the single background-opacity value is used, so they are not set.
+transparency-mode='FIXED'
+background-opacity=0.35
+custom-background-color=true
+background-color='#F5FAFC'
+apply-custom-theme=false
+apply-glossy-effect=false
+custom-theme-shrink=true
+force-straight-corner=false
+
+# Running-app dots in the Aurora accent.
+custom-theme-customize-running-dots=true
+custom-theme-running-dots-color='#2F8FE0'
+
 show-apps-at-top=false
 show-show-apps-button=true
 show-trash=false
 show-mounts=false
-custom-theme-shrink=true
-apply-custom-theme=false
-transparency-mode='FIXED'
-background-opacity=0.35
-customize-alphas=true
-min-alpha=0.2
-max-alpha=0.45
 running-indicator-style='DOTS'
 click-action='minimize-or-previews'
 scroll-action='cycle-windows'
@@ -1130,57 +1217,6 @@ external-appstream-urls=['https://solviony.com/labs/appstream.xml']
 EOL
 
 dconf update || true
-EOF
-fi
-
-###############################################################################
-# GDM THEME OVERRIDE — Solvionyx (CSS, update-safe)
-###############################################################################
-log "Installing Solvionyx GDM theme override (CSS)"
-if [ "$EDITION" = "gnome" ]; then
-  chroot_sh <<'EOF'
-set -e
-OVERRIDE_DIR="/etc/gnome-shell"
-CSS_FILE="$OVERRIDE_DIR/solvionyx-gdm.css"
-mkdir -p "$OVERRIDE_DIR"
-[ -f "$CSS_FILE" ] && exit 0
-
-cat > "$CSS_FILE" <<'EOL'
-#lockDialogGroup,
-.login-dialog,
-.unlock-dialog {
-  background-color: #081a33;
-  background-image: none;
-}
-.login-dialog {
-  border-radius: 16px;
-  padding: 32px;
-  background-color: rgba(8, 26, 51, 0.95);
-}
-.button,
-.login-dialog-button {
-  border-radius: 10px;
-  background-color: #0a2a5a;
-  color: #ffffff;
-}
-.button:hover { background-color: #103a78; }
-.login-dialog-label,
-.login-dialog-prompt-label { color: #ffffff; }
-.user-icon {
-  border-radius: 999px;
-  background-color: #0a2a5a;
-}
-#lockDialogGroup .login-dialog::before {
-  content: "";
-  display: block;
-  height: 96px;
-  margin-bottom: 20px;
-  background-image: url("file:///usr/share/pixmaps/solvionyx.png");
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: contain;
-}
-EOL
 EOF
 fi
 

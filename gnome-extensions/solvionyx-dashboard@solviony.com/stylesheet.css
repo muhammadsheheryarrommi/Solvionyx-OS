@@ -1,0 +1,199 @@
+/* Solvionyx Dashboard -- Aurora
+ *
+ * St's CSS engine (GNOME Shell 43) does not support custom properties, so the
+ * design tokens from design/AURORA-DESIGN.md are written out literally here:
+ *
+ *   surface        #E3EDF3     ink          #12202B
+ *   surface-raised #F5FAFC     ink-muted    #4A5C68
+ *   accent         #2F8FE0     accent-soft  #75CEEC
+ *   accent-violet  #7505E5     success      #3FC97A
+ *   radius  sm 8 / md 14 / lg 20 / xl 28
+ *   spacing 4 8 12 16 24 32 48; card padding 20; card gap 16
+ */
+
+/* ── sheet ─────────────────────────────────────────────────────────────── */
+
+/* ModalDialog puts our styleClass on the same box that carries the shell's
+ * own `.modal-dialog` (dark card, border, shadow) and wraps our content in
+ * `.modal-dialog-content-box` (its own margins). Neutralise both so the
+ * Aurora sheet below is the only visible surface. */
+
+.solvionyx-dashboard {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+    border-radius: 28px;
+}
+
+.solvionyx-dashboard .modal-dialog-content-box {
+    margin: 0;
+    padding: 0;
+    spacing: 0;
+}
+
+.solvionyx-dashboard .modal-dialog-linked-button {
+    background-color: rgba(47, 143, 224, 0.12);
+    color: #12202B;
+    border: none;
+    border-radius: 14px;
+    font-weight: 600;
+    padding: 10px 24px;
+}
+
+.solvionyx-dashboard .modal-dialog-linked-button:hover,
+.solvionyx-dashboard .modal-dialog-linked-button:focus {
+    background-color: rgba(47, 143, 224, 0.24);
+}
+
+.solvionyx-sheet {
+    background-color: rgba(227, 237, 243, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    border-radius: 28px;
+    padding: 24px;
+    spacing: 16px;
+    min-width: 880px;
+    color: #12202B;
+    font-family: "Inter", "Cantarell", sans-serif;
+}
+
+.solvionyx-sheet-header {
+    padding: 0 4px 4px 4px;
+}
+
+.solvionyx-sheet-title {
+    font-size: 22px;
+    font-weight: 700;
+    color: #12202B;
+}
+
+.solvionyx-row-group {
+    spacing: 16px;
+}
+
+/* ── cards ─────────────────────────────────────────────────────────────── */
+
+.solvionyx-card {
+    background-color: rgba(245, 250, 252, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.70);
+    border-radius: 20px;
+    padding: 20px;
+    spacing: 12px;
+    min-width: 260px;
+}
+
+.solvionyx-card-header {
+    spacing: 8px;
+}
+
+.solvionyx-card-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #4A5C68;
+}
+
+.solvionyx-card-badge {
+    font-size: 12px;
+    font-weight: 600;
+    color: #2F8FE0;
+    background-color: rgba(117, 206, 236, 0.28);
+    border-radius: 8px;
+    padding: 2px 8px;
+}
+
+.solvionyx-card-content {
+    spacing: 8px;
+}
+
+.solvionyx-muted {
+    color: #4A5C68;
+    font-size: 13px;
+}
+
+/* ── rows and meters ───────────────────────────────────────────────────── */
+
+.solvionyx-row {
+    spacing: 8px;
+}
+
+.solvionyx-row-icon {
+    icon-size: 16px;
+    color: #4A5C68;
+}
+
+.solvionyx-row-label {
+    font-size: 13px;
+    color: #12202B;
+}
+
+.solvionyx-row-value {
+    font-size: 13px;
+    font-weight: 600;
+    color: #12202B;
+}
+
+.solvionyx-meter {
+    height: 6px;
+    border-radius: 8px;
+    background-color: rgba(18, 32, 43, 0.10);
+}
+
+.solvionyx-meter-fill {
+    height: 6px;
+    border-radius: 8px;
+    background-color: #2F8FE0;
+}
+
+/* ── clock ─────────────────────────────────────────────────────────────── */
+
+.solvionyx-clock-time {
+    font-size: 34px;
+    font-weight: 300;
+    color: #12202B;
+}
+
+.solvionyx-clock-date {
+    font-size: 13px;
+    color: #4A5C68;
+}
+
+/* ── apps ──────────────────────────────────────────────────────────────── */
+
+.solvionyx-app-grid {
+    spacing: 12px;
+}
+
+.solvionyx-app-button {
+    border-radius: 14px;
+    padding: 8px;
+}
+
+.solvionyx-app-button:hover,
+.solvionyx-app-button:focus {
+    background-color: rgba(47, 143, 224, 0.16);
+}
+
+/* ── media ─────────────────────────────────────────────────────────────── */
+
+.solvionyx-media-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: #12202B;
+}
+
+.solvionyx-media-controls {
+    spacing: 8px;
+    padding-top: 4px;
+}
+
+.solvionyx-icon-button {
+    border-radius: 14px;
+    padding: 8px;
+    color: #12202B;
+}
+
+.solvionyx-icon-button:hover,
+.solvionyx-icon-button:focus {
+    background-color: rgba(47, 143, 224, 0.16);
+}

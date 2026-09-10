@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="solvionyx-dashboard">
+  <schema id="org.gnome.shell.extensions.solvionyx-dashboard"
+          path="/org/gnome/shell/extensions/solvionyx-dashboard/">
+    <key name="toggle-dashboard" type="as">
+      <default><![CDATA[['<Super>w']]]></default>
+      <summary>Toggle the dashboard</summary>
+      <description>Keyboard shortcut that opens and closes the Solvionyx dashboard.</description>
+    </key>
+    <key name="show-indicator" type="b">
+      <default>true</default>
+      <summary>Show the panel indicator</summary>
+      <description>Whether to place a dashboard button in the top panel.</description>
+    </key>
+  </schema>
+</schemalist>

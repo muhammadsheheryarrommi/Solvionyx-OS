@@ -1,0 +1,9 @@
+{
+  "uuid": "solvionyx-dashboard@solviony.com",
+  "name": "Solvionyx Dashboard",
+  "description": "Aurora widgets dashboard: volume, performance, calendar, apps, battery and media, in one overlay.",
+  "shell-version": ["43"],
+  "settings-schema": "org.gnome.shell.extensions.solvionyx-dashboard",
+  "gettext-domain": "solvionyx-dashboard",
+  "url": "https://solviony.com"
+}

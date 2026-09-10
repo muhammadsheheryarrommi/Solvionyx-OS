@@ -69,58 +69,117 @@
   border-radius: 14px;
 }
 
-/* ---- Dock (Dash-to-Dock), bottom-center, single continuous bar ---- */
-#dashtodockContainer .dash-background {
-  background-color: rgba(245, 250, 252, 0.85); /* aurora_surface_raised */
-  border-radius: 28px;
-  border: 1px solid rgba(18, 32, 43, 0.08);
+/* ---- Dock (Dash-to-Dock), bottom-center, single continuous bar ----
+ *
+ * Dash-to-Dock ships its own stylesheet, loaded as a *custom* stylesheet, so
+ * on equal specificity its rules win over this theme. Its own selectors are
+ * `#dashtodockContainer.bottom #dash .dash-background` (2 ids, 2 classes);
+ * the rules below add `.fixed` -- always present because 04-solvionyx-dock
+ * sets dock-fixed=true -- to outrank them.
+ *
+ * The dash *background colour* cannot be set from here at all: theming.js
+ * applies it as an inline style, which beats every stylesheet. It is set in
+ * 04-solvionyx-dock via custom-background-color/background-color instead.
+ */
+#dashtodockContainer.bottom.fixed #dash .dash-background {
+  border-radius: 28px;                          /* radius-xl */
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  margin-bottom: 12px;
+  margin-top: 0;
+  padding: 6px 8px;
 }
 
-#dashtodockContainer .app-well-app .overview-icon {
-  border-radius: 14px;
+#dashtodockContainer.bottom.fixed #dash .dash-item-container .app-well-app .overview-icon,
+#dashtodockContainer.bottom.fixed #dash .dash-item-container .show-apps .overview-icon {
+  border-radius: 14px;                          /* radius-md */
 }
 
-#dashtodockContainer .app-well-app:hover .overview-icon {
+#dashtodockContainer.bottom.fixed #dash .dash-item-container .app-well-app:hover .overview-icon,
+#dashtodockContainer.bottom.fixed #dash .dash-item-container .show-apps:hover .overview-icon {
   background-color: rgba(47, 143, 224, 0.18);
 }
 
-#dashtodockContainer .app-well-app.focused .overview-icon,
-#dashtodockContainer .app-well-app:active .overview-icon {
-  background-color: #2F8FE0;
+#dashtodockContainer.bottom.fixed #dash .dash-item-container .app-well-app:focus .overview-icon {
+  background-color: rgba(47, 143, 224, 0.28);
 }
 
-/* Running-app indicator dot, recolored to the accent */
-#dashtodockContainer .running-indicator {
-  background-color: #2F8FE0;
+#dashtodockContainer .dash-label {
+  background-color: rgba(18, 32, 43, 0.92);
+  color: #FFFFFF;
+  border-radius: 8px;
+  padding: 6px 12px;
 }
 
-/* ---- Lock screen / unlock dialog ---- */
+/* ---- Lock screen, unlock dialog and the GDM greeter ----
+ *
+ * GDM's greeter is a separate gnome-shell process; it picks this same file up
+ * through the User Themes extension (see the gdm.d dconf keys in
+ * build/builder_v6_ultra.sh), so the greeter is styled here rather than in a
+ * standalone CSS file.
+ *
+ * `#lockDialogGroup` is screenShield.js's actor -- it is the LOCK screen, not
+ * the greeter. The greeter's background comes from org.gnome.desktop.background
+ * in the gdm dconf profile, which the builder already points at the Aurora
+ * wallpaper.
+ *
+ * The greeter logo is NOT set from CSS. St's stylesheet engine has no
+ * pseudo-element support -- no ::before, no `content` -- so the usual web
+ * trick of injecting a logo that way does nothing at all. GDM reads it from
+ * the `logo` key in org.gnome.login-screen, which the builder points at
+ * /usr/share/pixmaps/solvionyx.png.
+ */
 #lockDialogGroup {
-  background-color: #1D6CA7; /* wallpaper_deep, matches Aurora background sync */
+  background-color: #1D6CA7;                    /* wallpaper-deep */
+  background-image: url("file:///usr/share/backgrounds/solvionyx/solvionyx-aurora.png");
+  background-size: cover;
 }
 
+.login-dialog,
 .unlock-dialog {
+  background-color: rgba(18, 32, 43, 0.45);
+  border-radius: 28px;
+  padding: 32px;
   color: #FFFFFF;
 }
 
-.login-dialog-prompt-entry, .unlock-dialog .login-dialog-prompt-entry {
+.login-dialog-banner,
+.login-dialog-user-selection-box,
+.login-dialog-label,
+.login-dialog-prompt-label,
+.login-dialog-not-listed-label {
+  color: #FFFFFF;
+}
+
+.login-dialog-prompt-entry,
+.unlock-dialog .login-dialog-prompt-entry {
   border-radius: 999px;
-  background-color: rgba(255, 255, 255, 0.9);
+  background-color: rgba(255, 255, 255, 0.92);
   color: #12202B;
+  padding: 8px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
 }
 
-/* ---- GDM greeter (.login-dialog is GDM's own top-level actor) ---- */
-.login-dialog {
-  background-color: #1D6CA7;
-}
-
-.login-dialog-banner, .login-dialog-user-selection-box {
-  color: #FFFFFF;
+.login-dialog-prompt-entry:focus {
+  border-color: #75CEEC;
 }
 
 .login-dialog-button-box .modal-dialog-button,
 .login-dialog-session-list-button {
   border-radius: 14px;
+  color: #FFFFFF;
+}
+
+.login-dialog-user-list:expanded .login-dialog-user-list-item:selected,
+.login-dialog-user-list-item:focus,
+.login-dialog-user-list-item:hover {
+  background-color: rgba(47, 143, 224, 0.35);
+  border-radius: 14px;
+  color: #FFFFFF;
+}
+
+.user-icon,
+.login-dialog-user-list-item .user-widget .avatar-new-icon {
+  border-radius: 999px;
 }
 
 /* ---- Notifications / OSD, kept close to Adwaita but on-brand radii ---- */
@@ -150,4 +209,98 @@
   background-color: #2F8FE0;
   color: #FFFFFF;
   border-radius: 999px;
+}
+
+/* ---- Quick Settings (new in GNOME 43) ---- */
+.quick-settings {
+  background-color: rgba(245, 250, 252, 0.96);
+  border-radius: 20px;
+  color: #12202B;
+}
+
+.quick-toggle,
+.quick-slider .slider-bin,
+.quick-settings-system-item .icon-button {
+  border-radius: 14px;
+  background-color: rgba(18, 32, 43, 0.06);
+  color: #12202B;
+}
+
+.quick-toggle:hover,
+.quick-settings-system-item .icon-button:hover {
+  background-color: rgba(18, 32, 43, 0.12);
+}
+
+.quick-toggle:checked,
+.quick-toggle:checked:hover {
+  background-color: #2F8FE0;
+  color: #FFFFFF;
+}
+
+.quick-toggle-menu {
+  background-color: #F5FAFC;
+  border-radius: 20px;
+  color: #12202B;
+}
+
+/* ---- Popup menus ----
+ *
+ * Stock sets `.popup-menu { color: white }` and gives `.popup-menu-content`
+ * a dark fill plus a #3c3c3c border, so both have to be overridden
+ * explicitly or menu labels stay white on the light Aurora surface.
+ * `.popup-menu-boxpointer` carries only `-arrow-rise` and paints nothing,
+ * so there is nothing to restyle there.
+ */
+.popup-menu {
+  color: #12202B;
+}
+
+.popup-menu-content,
+.candidate-popup-content {
+  background-color: rgba(245, 250, 252, 0.96);
+  border: 1px solid rgba(18, 32, 43, 0.10);
+  border-radius: 20px;
+  color: #12202B;
+}
+
+.popup-menu-item {
+  border-radius: 8px;
+  color: #12202B;
+}
+
+.popup-menu-item:hover,
+.popup-menu-item:focus,
+.popup-menu-item.selected {
+  background-color: rgba(47, 143, 224, 0.16);
+  color: #12202B;
+}
+
+.popup-separator-menu-item .popup-separator-menu-item-separator {
+  background-color: rgba(18, 32, 43, 0.12);
+}
+
+/* ---- Modal dialogs ---- */
+.modal-dialog {
+  background-color: rgba(245, 250, 252, 0.98);
+  border: 1px solid rgba(18, 32, 43, 0.10);
+  border-radius: 28px;
+  color: #12202B;
+}
+
+.modal-dialog .modal-dialog-linked-button {
+  background-color: rgba(18, 32, 43, 0.06);
+  color: #12202B;
+  border: none;
+}
+
+.modal-dialog .modal-dialog-linked-button:hover,
+.modal-dialog .modal-dialog-linked-button:focus {
+  background-color: rgba(47, 143, 224, 0.18);
+}
+
+/* ---- Sliders / switches / progress ---- */
+.slider {
+  color: #2F8FE0;
+  -barlevel-active-background-color: #2F8FE0;
+  -barlevel-background-color: rgba(18, 32, 43, 0.12);
 }
