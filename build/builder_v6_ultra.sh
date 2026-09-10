@@ -2493,6 +2493,17 @@ exit 0
 LCEOF
 chmod +x /lib/live/config/9000-solvionyx-session
 
+# Force X11 for the live session. Calamares now runs as root (see the autostart
+# above) and a root process cannot connect to the logged-in user's Wayland
+# socket, so an installer launched via pkexec would have no display at all.
+# Debian ships this line commented out in /etc/gdm3/daemon.conf.
+mkdir -p /etc/gdm3
+if [ -f /etc/gdm3/daemon.conf ]; then
+  sed -i 's/^#*WaylandEnable=.*/WaylandEnable=false/' /etc/gdm3/daemon.conf
+  grep -q '^WaylandEnable=false' /etc/gdm3/daemon.conf || \
+    sed -i '/^\[daemon\]/a WaylandEnable=false' /etc/gdm3/daemon.conf
+fi
+
 # CRITICAL: Configure GDM autologin at boot based on boot mode
 cat > /usr/local/bin/solvionyx-gdm-config <<'EOL'
 #!/bin/bash
@@ -2547,10 +2558,25 @@ systemctl enable solvionyx-gdm-config.service || true
 mkdir -p /usr/local/bin
 cat > /usr/local/bin/solvionyx-calamares-autostart <<'EOL'
 #!/bin/bash
-# Minimal installer-mode detector - launches Calamares only if booted with installer target
-if grep -q "systemd.unit=solvionyx-installer.target" /proc/cmdline 2>/dev/null; then
-  exec calamares
+# Installer-mode detector. Launches Calamares ONLY in installer mode -- and as
+# ROOT.
+#
+# This used to `exec calamares`, i.e. as liveuser. Calamares is designed to run
+# as root; unprivileged it cannot mount anything, and its mount module treats a
+# failed mount as a warning rather than an error, so the install silently
+# proceeded against an empty target. The visible symptom was:
+#     mount: /tmp/calamares-root-XXXXXXXX: must be superuser to use mount.
+#
+# pkexec is Debian's own launch path: calamares ships a polkit action with
+# exec.path=/usr/bin/calamares and exec.allow_gui=true, and this image's
+# 49-liveuser-nopasswd.rules returns YES for liveuser, so there is no prompt.
+# sudo is the fallback -- live-config grants liveuser NOPASSWD: ALL.
+grep -q "systemd.unit=solvionyx-installer.target" /proc/cmdline 2>/dev/null || exit 0
+
+if command -v pkexec >/dev/null 2>&1; then
+    exec pkexec /usr/bin/calamares
 fi
+exec sudo -E /usr/bin/calamares
 EOL
 
 chmod +x /usr/local/bin/solvionyx-calamares-autostart
