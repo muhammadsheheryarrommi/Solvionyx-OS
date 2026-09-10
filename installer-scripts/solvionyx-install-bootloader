@@ -63,6 +63,26 @@ done
 [ "$copied" -eq 1 ] || { echo "[bootloader] FATAL: no EFI binary under EFI/solvionyx"; ls -laR "${ROOT}/boot/efi/EFI" | head -40; exit 1; }
 [ -f "${ROOT}/boot/efi/EFI/solvionyx/grub.cfg" ] && cp -f "${ROOT}/boot/efi/EFI/solvionyx/grub.cfg" "${ROOT}/boot/efi/EFI/BOOT/grub.cfg"
 
+# The installed system needs a kernel AND an initramfs before grub-mkconfig can
+# generate any menu entry. Verify the kernel arrived (it lives in the squashfs,
+# which must NOT exclude /boot), and regenerate the initramfs for the installed
+# system rather than shipping the live one.
+if ! ls "${ROOT}"/boot/vmlinuz-* >/dev/null 2>&1; then
+    echo "[bootloader] FATAL: no kernel in ${ROOT}/boot -- grub would generate an empty menu"
+    echo "[bootloader]        the squashfs must include /boot (do not pass -e boot to mksquashfs)"
+    ls -la "${ROOT}/boot" 2>&1 | head -10
+    exit 1
+fi
+echo "[bootloader] kernels present: $(ls "${ROOT}"/boot/vmlinuz-* | xargs -n1 basename | tr '\n' ' ')"
+
+for _k in "${ROOT}"/boot/vmlinuz-*; do
+    _kv=${_k##*/vmlinuz-}
+    if [ ! -f "${ROOT}/boot/initrd.img-${_kv}" ]; then
+        echo "[bootloader] initramfs missing for ${_kv}; generating"
+        run "update-initramfs -c -k ${_kv}" 2>&1 || echo "[bootloader] warning: update-initramfs failed for ${_kv}"
+    fi
+done
+
 run "/usr/sbin/grub-mkconfig -o /boot/grub/grub.cfg" 2>&1 || { echo "[bootloader] FATAL: grub-mkconfig failed"; exit 1; }
 
 fail=0

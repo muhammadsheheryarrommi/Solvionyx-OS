@@ -2828,17 +2828,25 @@ fi
 
 if [ "$SQUASH_COMP" = "zstd" ]; then
   sudo mksquashfs "$CHROOT_DIR" "$LIVE_DIR/filesystem.squashfs" \
-    -e boot \
     -comp zstd \
     -Xcompression-level 6 \
     -processors 2
 else
   sudo mksquashfs "$CHROOT_DIR" "$LIVE_DIR/filesystem.squashfs" \
-    -e boot \
     -comp xz \
     -Xbcj x86 \
     -processors 2
 fi
+
+# NOTE: `-e boot` was removed here, deliberately.
+#
+# Excluding /boot is fine for the LIVE session, which boots from /live/vmlinuz
+# on the ISO -- but the installer unpacks this same squashfs onto the target.
+# With /boot excluded the installed system had no kernel and no initramfs, so
+# grub-mkconfig correctly produced ZERO menu entries and the machine booted to
+# a GRUB menu offering only "UEFI Firmware Settings". Verified by mounting the
+# installed disk: /boot contained just efi/ and grub/.
+# Costs ~100 MB of ISO size; without it the installed system cannot boot.
 
 ###############################################################################
 # VERIFY SQUASHFS CONTENTS

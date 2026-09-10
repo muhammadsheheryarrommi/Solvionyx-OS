@@ -30,6 +30,11 @@ echo "[verify-target] used: ${used_kb} KB on $(findmnt -no SOURCE "${ROOT}")"
 for b in /bin/bash /usr/sbin/grub-install /usr/sbin/grub-mkconfig /usr/sbin/grub-probe /usr/bin/efibootmgr; do
     [ -x "${ROOT}${b}" ] && echo "[verify-target] ok: ${b}" || { echo "[verify-target] MISSING: ${b}"; fail=1; }
 done
+if ls "${ROOT}"/boot/vmlinuz-* >/dev/null 2>&1; then
+    echo "[verify-target] ok: kernel present ($(ls "${ROOT}"/boot/vmlinuz-* | wc -l) found)"
+else
+    echo "[verify-target] FATAL: no kernel in ${ROOT}/boot -- the squashfs excluded /boot"; fail=1
+fi
 [ -d "${ROOT}/usr/lib/grub/x86_64-efi" ] && echo "[verify-target] ok: grub x86_64-efi modules" \
     || { echo "[verify-target] MISSING: /usr/lib/grub/x86_64-efi"; fail=1; }
 
