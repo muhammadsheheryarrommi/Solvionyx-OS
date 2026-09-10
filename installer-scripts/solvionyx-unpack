@@ -25,6 +25,20 @@ case "${FSTYPE}" in
 esac
 [ -b "${SRC}" ] || { echo "[unpack] FATAL: ${SRC} is not a block device"; exit 1; }
 
+# Refuse to extract over the RUNNING system, whatever else went wrong upstream.
+# This is the last line of defence for a destructive operation: an earlier bug
+# had the installer treating an unmounted /tmp/calamares-root-XXXX as a valid
+# target, which would have unpacked the OS over the live system's root.
+LIVE_ROOT_SRC=$(findmnt -no SOURCE / 2>/dev/null)
+if [ -n "${LIVE_ROOT_SRC}" ] && [ "${SRC}" = "${LIVE_ROOT_SRC}" ]; then
+    echo "[unpack] FATAL: target ${TARGET} is on ${SRC}, which is the RUNNING system's root"
+    echo "[unpack]        refusing to overwrite the live system"
+    exit 1
+fi
+case "${TARGET}" in
+    /|/usr|/etc|/var|/home|/boot) echo "[unpack] FATAL: refusing to extract onto ${TARGET}"; exit 1 ;;
+esac
+
 SQUASHFS=""
 for c in /run/live/medium/live/filesystem.squashfs \
          /lib/live/mount/medium/live/filesystem.squashfs \

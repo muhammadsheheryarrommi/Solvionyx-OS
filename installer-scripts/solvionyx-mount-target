@@ -26,7 +26,7 @@ fi
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "[mount-target] FATAL: no target directory to mount into"; exit 1; }
 echo "[mount-target] target dir: ${ROOT}"
 
-if solvionyx_is_real_disk "$ROOT"; then
+if solvionyx_is_target_mount "$ROOT"; then
     echo "[mount-target] already backed by $(findmnt -no SOURCE --target "$ROOT") -- nothing to do"
     exit 0
 fi
@@ -86,5 +86,5 @@ fi
 echo "[mount-target] result:"
 findmnt -no TARGET,SOURCE,FSTYPE "$ROOT" 2>/dev/null
 findmnt -no TARGET,SOURCE,FSTYPE "$ROOT/boot/efi" 2>/dev/null
-solvionyx_is_real_disk "$ROOT" || { echo "[mount-target] FATAL: target still not on a real disk"; exit 1; }
+solvionyx_is_target_mount "$ROOT" || { echo "[mount-target] FATAL: target still not on a real disk"; exit 1; }
 echo "[mount-target] ok"

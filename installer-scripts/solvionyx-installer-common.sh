@@ -20,14 +20,14 @@ solvionyx_resolve_root() {
             ''|'${ROOT}'|'@@ROOT@@'|'/') continue ;;
         esac
         [ -d "$cand" ] || continue
-        if solvionyx_is_real_disk "$cand"; then
+        if solvionyx_is_target_mount "$cand"; then
             printf '%s\n' "$cand"; return 0
         fi
     done
 
     # Fallback: ask the kernel for a Calamares target mount.
     cand=$(findmnt -rno TARGET 2>/dev/null | grep -m1 -E '^/tmp/calamares-root')
-    if [ -n "$cand" ] && solvionyx_is_real_disk "$cand"; then
+    if [ -n "$cand" ] && solvionyx_is_target_mount "$cand"; then
         printf '%s\n' "$cand"; return 0
     fi
 
@@ -39,32 +39,37 @@ solvionyx_resolve_root() {
     return 1
 }
 
-# True when writes under $1 land on a real block device with a real on-disk
-# filesystem -- i.e. not the live overlay, tmpfs or the squashfs.
+# True when $1 is ITSELF a mount point, backed by a block device carrying a
+# real on-disk filesystem.
 #
-# Uses findmnt when available, otherwise parses /proc/self/mountinfo directly.
-# Depending on a single external tool is what broke the previous version: the
-# check failed and a perfectly good target was discarded.
-solvionyx_is_real_disk() {
+# The distinction matters and getting it wrong is dangerous. An earlier version
+# asked only "does this path live on some disk?", using `findmnt --target`,
+# which walks UP to the enclosing filesystem. On any system where /tmp is on
+# disk that is true of every path, so the installer decided an unmounted
+# /tmp/calamares-root-XXXX was a valid target and was about to unpack the OS
+# over the running system's root. Caught in simulation before shipping.
+#
+# So: exact mount-point match only. No --target.
+solvionyx_is_target_mount() {
     local p="$1" src fstype
 
     if command -v findmnt >/dev/null 2>&1; then
-        src=$(findmnt -no SOURCE --target "$p" 2>/dev/null)
-        fstype=$(findmnt -no FSTYPE --target "$p" 2>/dev/null)
+        # No --target: this matches only if $p is itself a mount point.
+        src=$(findmnt -no SOURCE "$p" 2>/dev/null | head -1)
+        fstype=$(findmnt -no FSTYPE "$p" 2>/dev/null | head -1)
     else
-        # Longest mount point that is a prefix of $p wins -- that is the
-        # filesystem $p actually lives on.
-        local best="" line mp fs sc
+        local line mp fs sc
+        src=""; fstype=""
         while read -r line; do
             mp=$(printf '%s' "$line" | awk '{print $5}')
+            [ "$mp" = "$p" ] || continue
             fs=$(printf '%s' "$line" | awk '{for(i=7;i<=NF;i++) if($i=="-"){print $(i+1); exit}}')
             sc=$(printf '%s' "$line" | awk '{for(i=7;i<=NF;i++) if($i=="-"){print $(i+2); exit}}')
-            case "$p/" in
-                "$mp"/*|"$mp") if [ ${#mp} -ge ${#best} ]; then best="$mp"; fstype="$fs"; src="$sc"; fi ;;
-            esac
+            fstype="$fs"; src="$sc"
         done < /proc/self/mountinfo
     fi
 
+    [ -n "$src" ] || return 1
     case "$fstype" in
         ext2|ext3|ext4|btrfs|xfs|f2fs) ;;
         *) return 1 ;;
