@@ -575,10 +575,11 @@ class SolvionyxTasksCard extends Card {
             const text = raw.slice(2);
             const row = new St.BoxLayout({ style_class: 'solvionyx-task-row' });
 
-            // Unchecked is a bordered empty box drawn in CSS, not an icon:
-            // Adwaita ships object-select-symbolic but no plain unchecked
-            // checkbox, and a missing icon name renders as a blank gap with
-            // no hint that anything is wrong.
+            // Unchecked is a bordered empty box drawn in CSS rather than the
+            // stock checkbox-symbolic icon, so the empty and ticked states
+            // share one shape and only the fill changes. (checkbox-symbolic
+            // does exist in both Adwaita and Papirus -- this is a look
+            // choice, not a workaround.)
             const check = new St.Button({
                 style_class: done
                     ? 'solvionyx-check solvionyx-check-done'

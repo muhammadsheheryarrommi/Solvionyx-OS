@@ -284,6 +284,7 @@
     padding: 3px;
     color: #4A5C68;
     background-color: rgba(18, 32, 43, 0.06);
+    border: 1px solid rgba(18, 32, 43, 0.18);
 }
 
 .solvionyx-check:hover {
@@ -292,6 +293,7 @@
 
 .solvionyx-check-done {
     background-color: #3FC97A;
+    border-color: #3FC97A;
     color: #FFFFFF;
 }
 
