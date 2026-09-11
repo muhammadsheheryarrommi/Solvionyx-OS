@@ -63,12 +63,18 @@ class SolvionyxCard extends St.BoxLayout {
         header.add_child(this._headerExtra);
         this.add_child(header);
 
-        this.content = new St.BoxLayout({
+        // NOT `this.content`. Clutter.Actor already defines a GObject property
+        // called `content`, of type ClutterContent, and St.BoxLayout inherits
+        // it. Assigning an St.BoxLayout to it goes through Clutter's setter,
+        // which rejects the type and throws -- which is exactly what happened:
+        // every single card failed to construct and the dashboard opened as an
+        // empty sheet with nothing but its title.
+        this.body = new St.BoxLayout({
             style_class: 'solvionyx-card-content',
             vertical: true,
             x_expand: true,
         });
-        this.add_child(this.content);
+        this.add_child(this.body);
     }
 
     setBadge(text) {
@@ -79,8 +85,8 @@ class SolvionyxCard extends St.BoxLayout {
 
     /** Shown when a data source is genuinely unavailable. */
     setUnavailable(reason) {
-        this.content.destroy_all_children();
-        this.content.add_child(new St.Label({
+        this.body.destroy_all_children();
+        this.body.add_child(new St.Label({
             text: reason,
             style_class: 'solvionyx-muted',
         }));
@@ -95,8 +101,8 @@ class SolvionyxClockCard extends Card {
         super._init('Clock');
         this._time = new St.Label({ style_class: 'solvionyx-clock-time' });
         this._date = new St.Label({ style_class: 'solvionyx-clock-date' });
-        this.content.add_child(this._time);
-        this.content.add_child(this._date);
+        this.body.add_child(this._time);
+        this.body.add_child(this._date);
         this._tick();
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
             this._tick();
@@ -133,12 +139,12 @@ class SolvionyxVolumeCard extends Card {
             this._row.add_child(this._icon);
             this._row.add_child(this._label);
             this._row.add_child(this._pct);
-            this.content.add_child(this._row);
+            this.body.add_child(this._row);
 
             this._bar = new St.Widget({ style_class: 'solvionyx-meter', x_expand: true });
             this._fill = new St.Widget({ style_class: 'solvionyx-meter-fill' });
             this._bar.add_child(this._fill);
-            this.content.add_child(this._bar);
+            this.body.add_child(this._bar);
 
             this._sinkId = this._control.connect('default-sink-changed', () => this._sync());
             this._sync();
@@ -201,11 +207,11 @@ class SolvionyxPerformanceCard extends Card {
         row.add_child(new St.Label({ text: name, style_class: 'solvionyx-row-label', x_expand: true }));
         const value = new St.Label({ text: '--', style_class: 'solvionyx-row-value' });
         row.add_child(value);
-        this.content.add_child(row);
+        this.body.add_child(row);
         const bar = new St.Widget({ style_class: 'solvionyx-meter', x_expand: true });
         const fill = new St.Widget({ style_class: 'solvionyx-meter-fill' });
         bar.add_child(fill);
-        this.content.add_child(bar);
+        this.body.add_child(bar);
         return { value, fill };
     }
 
@@ -272,11 +278,11 @@ class SolvionyxBatteryCard extends Card {
             this._pct = new St.Label({ style_class: 'solvionyx-row-value' });
             this._row.add_child(this._state);
             this._row.add_child(this._pct);
-            this.content.add_child(this._row);
+            this.body.add_child(this._row);
             this._bar = new St.Widget({ style_class: 'solvionyx-meter', x_expand: true });
             this._fill = new St.Widget({ style_class: 'solvionyx-meter-fill' });
             this._bar.add_child(this._fill);
-            this.content.add_child(this._bar);
+            this.body.add_child(this._bar);
             this._id = this._device.connect('notify', () => this._sync());
             this._sync();
         } catch (e) {
@@ -310,14 +316,14 @@ class SolvionyxMediaCard extends Card {
         super._init('Media');
         this._title = new St.Label({ style_class: 'solvionyx-media-title' });
         this._artist = new St.Label({ style_class: 'solvionyx-muted' });
-        this.content.add_child(this._title);
-        this.content.add_child(this._artist);
+        this.body.add_child(this._title);
+        this.body.add_child(this._artist);
 
         const controls = new St.BoxLayout({ style_class: 'solvionyx-media-controls' });
         this._mk(controls, 'media-skip-backward-symbolic', 'Previous');
         this._play = this._mk(controls, 'media-playback-start-symbolic', 'PlayPause');
         this._mk(controls, 'media-skip-forward-symbolic', 'Next');
-        this.content.add_child(controls);
+        this.body.add_child(controls);
 
         this._sync();
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
@@ -414,7 +420,7 @@ class SolvionyxAppsCard extends Card {
                 });
                 grid.add_child(btn);
             }
-            this.content.add_child(grid);
+            this.body.add_child(grid);
         } catch (e) {
             this.setUnavailable('App list unavailable');
         }
@@ -432,7 +438,7 @@ class SolvionyxCalendarCard extends Card {
             layout_manager: new Clutter.GridLayout(),
             style_class: 'solvionyx-calendar',
         });
-        this.content.add_child(this._grid);
+        this.body.add_child(this._grid);
         this._draw();
     }
 
@@ -485,14 +491,14 @@ class SolvionyxFocusCard extends Card {
                 schema_id: 'org.gnome.desktop.notifications',
             });
             this._label = new St.Label({ style_class: 'solvionyx-row-label' });
-            this.content.add_child(this._label);
+            this.body.add_child(this._label);
 
             this._button = new St.Button({ style_class: 'solvionyx-pill-button' });
             this._button.connect('clicked', () => {
                 this._settings.set_boolean(
                     'show-banners', !this._settings.get_boolean('show-banners'));
             });
-            this.content.add_child(this._button);
+            this.body.add_child(this._button);
 
             this._id = this._settings.connect('changed::show-banners', () => this._sync());
             this._sync();
@@ -529,7 +535,7 @@ class SolvionyxTasksCard extends Card {
             vertical: true,
             x_expand: true,
         });
-        this.content.add_child(this._list);
+        this.body.add_child(this._list);
 
         this._entry = new St.Entry({
             style_class: 'solvionyx-entry',
@@ -538,7 +544,7 @@ class SolvionyxTasksCard extends Card {
             x_expand: true,
         });
         this._entry.clutter_text.connect('activate', () => this._add());
-        this.content.add_child(this._entry);
+        this.body.add_child(this._entry);
 
         this._id = this._settings.connect('changed::tasks', () => this._draw());
         this._draw();
@@ -655,26 +661,47 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
         const row2 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
         const row3 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
 
-        const add = (row, Klass) => {
+        // One broken widget must not take the dashboard down -- but it must not
+        // vanish either. The first version only called logError() here, so when
+        // a bug in the Card base class made all nine cards throw, the dashboard
+        // opened as a bare sheet with nothing in it and no indication why. The
+        // failure now shows up in the sheet where someone will actually see it.
+        const add = (row, Klass, label) => {
             try {
                 const c = new Klass();
                 row.add_child(c);
                 this._cards.push(c);
             } catch (e) {
-                // One broken widget must not take the dashboard down.
-                logError(e, `[solvionyx-dashboard] ${Klass.name} failed to construct`);
+                logError(e, `[solvionyx-dashboard] ${label} failed to construct`);
+                const fallback = new St.BoxLayout({
+                    style_class: 'solvionyx-card solvionyx-card-broken',
+                    vertical: true,
+                });
+                fallback.add_child(new St.Label({
+                    text: label,
+                    style_class: 'solvionyx-card-title',
+                }));
+                fallback.add_child(new St.Label({
+                    text: 'This widget failed to load.',
+                    style_class: 'solvionyx-muted',
+                }));
+                fallback.add_child(new St.Label({
+                    text: String(e.message || e),
+                    style_class: 'solvionyx-error-detail',
+                }));
+                row.add_child(fallback);
             }
         };
 
-        add(row1, ClockCard);
-        add(row1, VolumeCard);
-        add(row1, PerformanceCard);
-        add(row2, AppsCard);
-        add(row2, MediaCard);
-        add(row2, BatteryCard);
-        add(row3, CalendarCard);
-        add(row3, TasksCard);
-        add(row3, FocusCard);
+        add(row1, ClockCard, 'Clock');
+        add(row1, VolumeCard, 'Volume');
+        add(row1, PerformanceCard, 'Performance');
+        add(row2, AppsCard, 'Apps');
+        add(row2, MediaCard, 'Media');
+        add(row2, BatteryCard, 'Battery');
+        add(row3, CalendarCard, 'Calendar');
+        add(row3, TasksCard, 'Tasks');
+        add(row3, FocusCard, 'Focus');
 
         sheet.add_child(row1);
         sheet.add_child(row2);

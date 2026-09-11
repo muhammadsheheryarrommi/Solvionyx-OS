@@ -832,6 +832,20 @@ EOF
   # St has no standalone libst-1.0.so on Debian (it is linked into
   # libgnome-shell.so), so that library has to be preloaded to get St types
   # into a plain gjs process.
+  # Lint extensions against the real St/Clutter API before anything else.
+  # `this.content = new St.BoxLayout(...)` shipped once: Clutter.Actor already
+  # owns a `content` property of type ClutterContent, so the assignment threw,
+  # every dashboard card failed to construct, and the sheet opened empty with
+  # the failure buried in the journal.
+  log "Linting shell extensions against the St/Clutter API"
+  copy_unix_file "$REPO_ROOT/build/check_shell_extensions.sh" \
+    "$CHROOT_DIR/tmp/check_shell_extensions.sh" 755
+  chroot_sh <<'EOF'
+set -e
+bash /tmp/check_shell_extensions.sh /usr/share/gnome-shell/extensions
+rm -f /tmp/check_shell_extensions.sh
+EOF
+
   log "Validating shell stylesheets with St's CSS parser"
   chroot_sh <<'EOF'
 set -e
