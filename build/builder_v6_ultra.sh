@@ -819,6 +819,47 @@ for d in /usr/share/gnome-shell/extensions/*/schemas; do
   glib-compile-schemas "$d" || exit 1
 done
 EOF
+
+  # Parse every shell stylesheet we ship with St's own CSS engine and fail the
+  # build on a syntax error.
+  #
+  # St does not reject a broken stylesheet -- it logs
+  #   St-WARNING **: Error parsing stylesheet '<file>'; errcode:15
+  # and carries on with whatever rules it managed to read, so a typo costs you
+  # a silently unstyled desktop and nothing else. The only reliable signal is
+  # that warning on stderr, which is what this greps for.
+  #
+  # St has no standalone libst-1.0.so on Debian (it is linked into
+  # libgnome-shell.so), so that library has to be preloaded to get St types
+  # into a plain gjs process.
+  log "Validating shell stylesheets with St's CSS parser"
+  chroot_sh <<'EOF'
+set -e
+STYLES=""
+for f in /usr/share/themes/Solvionyx-Aurora/gnome-shell/gnome-shell.css \
+         /usr/share/gnome-shell/extensions/*/stylesheet.css; do
+  [ -f "$f" ] && STYLES="$STYLES $f"
+done
+[ -n "$STYLES" ] || { echo "[ERROR] no shell stylesheets found to validate"; exit 1; }
+
+rc=0
+for f in $STYLES; do
+  # `|| true`: a non-zero gjs exit must not trip `set -e` before the output
+  # has been inspected -- the output is the whole point of the check.
+  out="$(GI_TYPELIB_PATH=/usr/lib/gnome-shell:/usr/lib/x86_64-linux-gnu/mutter-11 \
+         LD_PRELOAD=/usr/lib/gnome-shell/libgnome-shell.so \
+         gjs -c "const {St, Gio} = imports.gi;
+                 new St.Theme({ application_stylesheet: Gio.File.new_for_path('$f') });" 2>&1 || true)"
+  if printf '%s' "$out" | grep -qi 'parsing error\|St-WARNING'; then
+    echo "[ERROR] stylesheet does not parse: $f"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    rc=1
+  else
+    echo "  stylesheet OK: $f"
+  fi
+done
+exit $rc
+EOF
 fi
 
 ###############################################################################
