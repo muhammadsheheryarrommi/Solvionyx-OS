@@ -195,10 +195,35 @@ EXT="$R/usr/share/gnome-shell/extensions/solvionyx-dashboard@solviony.com"
 check "dashboard extension installed" test -f "$EXT/extension.js"
 check "dashboard stylesheet installed" test -f "$EXT/stylesheet.css"
 check "dashboard schema compiled" test -f "$EXT/schemas/gschemas.compiled"
-if find "$EXT" -name '._*' 2>/dev/null | grep -q .; then
-  bad "AppleDouble (._*) files leaked into the extension"
+
+GREETER="$R/usr/share/gnome-shell/extensions/solvionyx-greeter@solviony.com"
+check "greeter extension installed" test -f "$GREETER/extension.js"
+check "greeter stylesheet installed" test -f "$GREETER/stylesheet.css"
+check "square mark for the greeter lockup" test -f "$R/usr/share/pixmaps/solvionyx-mark.png"
+check "greeter rollback escape hatch installed" test -x "$R/usr/local/bin/solvionyx-greeter-rollback"
+# The greeter must never load over a working desktop.
+if grep -q '"session-modes": \["gdm", "unlock-dialog"\]' "$GREETER/metadata.json" 2>/dev/null; then
+  ok "greeter is scoped to gdm and unlock-dialog only"
 else
-  ok "no AppleDouble files in the extension"
+  bad "greeter session-modes is not [gdm, unlock-dialog] — it may load on the desktop"
+fi
+# GDM reads its own dconf database; the greeter has to be enabled there.
+GDMKEY="$R/etc/dconf/db/gdm.d/03-solvionyx-shell-theme"
+if grep -q "solvionyx-greeter@solviony.com" "$GDMKEY" 2>/dev/null; then
+  ok "greeter is enabled in the GDM dconf profile"
+else
+  bad "greeter is not enabled in the GDM dconf profile — it will not load"
+fi
+if grep -q "picture-options='zoom'" "$R/etc/dconf/db/gdm.d/02-solvionyx-visuals" 2>/dev/null; then
+  ok "greeter wallpaper is set to scale, not stretch"
+else
+  bad "greeter wallpaper has no picture-options — it may stretch"
+fi
+
+if find "$EXT" "$GREETER" -name '._*' 2>/dev/null | grep -q .; then
+  bad "AppleDouble (._*) files leaked into an extension"
+else
+  ok "no AppleDouble files in the extensions"
 fi
 
 # Installing an extension does not enable it; only this key does.
@@ -236,7 +261,8 @@ head_ "7. Shell stylesheets parse (St's own engine)"
 # libgnome-shell.so, which is where Debian links St.
 if [ -x "$R/usr/bin/gjs" ] && [ -f "$R/usr/lib/gnome-shell/libgnome-shell.so" ]; then
   for css in "/usr/share/themes/Solvionyx-Aurora/gnome-shell/gnome-shell.css" \
-             "/usr/share/gnome-shell/extensions/solvionyx-dashboard@solviony.com/stylesheet.css"; do
+             "/usr/share/gnome-shell/extensions/solvionyx-dashboard@solviony.com/stylesheet.css" \
+             "/usr/share/gnome-shell/extensions/solvionyx-greeter@solviony.com/stylesheet.css"; do
     [ -f "$R$css" ] || { bad "stylesheet absent: $css"; continue; }
     out="$(chroot "$R" /usr/bin/env \
             GI_TYPELIB_PATH=/usr/lib/gnome-shell:/usr/lib/x86_64-linux-gnu/mutter-11 \

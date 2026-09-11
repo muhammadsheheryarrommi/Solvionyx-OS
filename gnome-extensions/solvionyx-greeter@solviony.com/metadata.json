@@ -1,0 +1,9 @@
+{
+  "uuid": "solvionyx-greeter@solviony.com",
+  "name": "Solvionyx Greeter",
+  "description": "Aurora branding for the GDM login screen and the lock screen. Decorative only: it adds branding actors and routes its power controls through GNOME's own SystemActions. It does not touch authentication, PAM, the user list or session selection.",
+  "shell-version": ["43"],
+  "session-modes": ["gdm", "unlock-dialog"],
+  "gettext-domain": "solvionyx-greeter",
+  "url": "https://solviony.com"
+}

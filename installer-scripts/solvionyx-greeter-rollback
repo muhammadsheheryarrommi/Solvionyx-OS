@@ -1,0 +1,64 @@
+#!/bin/sh
+# Turn the Solvionyx greeter branding off and put GDM back to stock behaviour.
+#
+# The greeter is the one place in the system where a bad change locks you out,
+# so there has to be a way back that does not need a working desktop. Run this
+# from a TTY (Ctrl-Alt-F3) or a rescue shell:
+#
+#     sudo solvionyx-greeter-rollback           # branding overlay off
+#     sudo solvionyx-greeter-rollback --theme   # also drop the Aurora CSS
+#     sudo solvionyx-greeter-rollback --restore # undo, put both back
+#
+# Only the greeter's dconf keys are touched. Authentication, PAM, the user
+# list, session selection, accessibility and keyboard layout are never part of
+# this, because the branding never touched them in the first place.
+
+set -eu
+
+DB_DIR=/etc/dconf/db/gdm.d
+KEYFILE="$DB_DIR/03-solvionyx-shell-theme"
+BACKUP="$DB_DIR/.03-solvionyx-shell-theme.orig"
+
+[ "$(id -u)" = "0" ] || { echo "must be run as root" >&2; exit 1; }
+[ -f "$KEYFILE" ] || { echo "no Solvionyx greeter configuration at $KEYFILE" >&2; exit 1; }
+
+# Keep one pristine copy so --restore is exact rather than reconstructed.
+[ -f "$BACKUP" ] || cp -a "$KEYFILE" "$BACKUP"
+
+apply() {
+    dconf update
+    echo
+    echo "Done. Restart the display manager to see the change:"
+    echo "    systemctl restart gdm3"
+    echo
+    echo "If you are locked out of the desktop entirely, boot the previous"
+    echo "kernel or a live ISO and run this script against the installed root."
+}
+
+case "${1:---overlay}" in
+--overlay)
+    # Drop only the branding overlay. The Aurora CSS stays, so the login
+    # screen keeps its colours and glass panel and merely loses the top-left
+    # lockup, the tagline and the labelled power controls.
+    sed -i "s/, *'solvionyx-greeter@solviony\.com'//; s/'solvionyx-greeter@solviony\.com' *, *//" "$KEYFILE"
+    echo "Disabled: solvionyx-greeter@solviony.com"
+    apply
+    ;;
+--theme)
+    # Everything off: no overlay, no user-theme, no Aurora CSS. GDM renders
+    # with upstream GNOME's own stylesheet.
+    sed -i "s/^enabled-extensions=.*/enabled-extensions=[]/" "$KEYFILE"
+    sed -i "/^\[org\/gnome\/shell\/extensions\/user-theme\]/,+1{/^name=/d}" "$KEYFILE"
+    echo "Disabled: greeter overlay and the Aurora shell theme"
+    apply
+    ;;
+--restore)
+    cp -a "$BACKUP" "$KEYFILE"
+    echo "Restored $KEYFILE from $BACKUP"
+    apply
+    ;;
+*)
+    echo "usage: $0 [--overlay|--theme|--restore]" >&2
+    exit 64
+    ;;
+esac

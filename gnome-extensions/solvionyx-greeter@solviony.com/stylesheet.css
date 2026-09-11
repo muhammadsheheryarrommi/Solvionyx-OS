@@ -1,0 +1,178 @@
+/* Solvionyx Greeter -- Aurora branding overlay
+ *
+ * Palette per the brief:
+ *   deep navy #061522   dark blue #082B44
+ *   cyan #08AAFF        bright cyan #10BFFF   accent #0EA5FF / #38BDF8
+ *   white #FFFFFF       secondary text #A9C4D8
+ *
+ * St has no custom properties, so the values are written out literally.
+ * Sizes are in px and GNOME scales them by the monitor's scale factor, so
+ * this holds at 1080p, 1440p and 4K without a second stylesheet.
+ */
+
+.solvionyx-greeter-overlay {
+    background-color: transparent;
+}
+
+/* ── top-left brand lockup ─────────────────────────────────────────────── */
+
+.solvionyx-greeter-brand {
+    margin: 40px 0 0 48px;
+    spacing: 16px;
+}
+
+.solvionyx-greeter-mark {
+    icon-size: 56px;
+}
+
+.solvionyx-greeter-wordmark {
+    spacing: 2px;
+}
+
+.solvionyx-greeter-name {
+    font-family: Inter, sans-serif;
+    font-size: 30px;
+    font-weight: 600;
+    color: #FFFFFF;
+}
+
+.solvionyx-greeter-name-accent {
+    font-family: Inter, sans-serif;
+    font-size: 30px;
+    font-weight: 600;
+    color: #0EA5FF;
+}
+
+.solvionyx-greeter-edition {
+    font-family: Inter, sans-serif;
+    font-size: 12px;
+    font-weight: 500;
+    color: #A9C4D8;
+}
+
+/* ── left tagline block ────────────────────────────────────────────────── */
+
+.solvionyx-greeter-tagline {
+    margin-left: 56px;
+    spacing: 2px;
+    max-width: 520px;
+}
+
+.solvionyx-greeter-verb {
+    font-family: Inter, sans-serif;
+    font-size: 54px;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+
+.solvionyx-greeter-verb-accent {
+    font-family: Inter, sans-serif;
+    font-size: 54px;
+    font-weight: 700;
+    color: #0EA5FF;
+}
+
+.solvionyx-greeter-rule {
+    height: 4px;
+    width: 64px;
+    border-radius: 999px;
+    background-color: #08AAFF;
+    margin: 20px 0 18px 0;
+}
+
+.solvionyx-greeter-subtitle {
+    font-family: Inter, sans-serif;
+    font-size: 15px;
+    color: #A9C4D8;
+}
+
+/* ── bottom-left power controls ────────────────────────────────────────── */
+
+.solvionyx-greeter-power {
+    margin: 0 0 48px 48px;
+    spacing: 22px;
+}
+
+.solvionyx-greeter-power-item {
+    spacing: 8px;
+}
+
+.solvionyx-greeter-power-button {
+    width: 46px;
+    height: 46px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #FFFFFF;
+}
+
+.solvionyx-greeter-power-button:hover,
+.solvionyx-greeter-power-button:focus {
+    background-color: rgba(14, 165, 255, 0.40);
+    border-color: #0EA5FF;
+}
+
+.solvionyx-greeter-power-button:active {
+    background-color: #0EA5FF;
+}
+
+.solvionyx-greeter-power-label {
+    font-family: Inter, sans-serif;
+    font-size: 12px;
+    color: #A9C4D8;
+    text-align: center;
+}
+
+/* ── bottom-right footer ───────────────────────────────────────────────── */
+
+.solvionyx-greeter-footer {
+    margin: 0 48px 44px 0;
+    spacing: 4px;
+}
+
+.solvionyx-greeter-footer-name {
+    font-family: Inter, sans-serif;
+    font-size: 22px;
+    font-weight: 600;
+    color: #FFFFFF;
+}
+
+.solvionyx-greeter-footer-accent {
+    font-family: Inter, sans-serif;
+    font-size: 22px;
+    font-weight: 600;
+    color: #0EA5FF;
+}
+
+.solvionyx-greeter-footer-line {
+    font-family: Inter, sans-serif;
+    font-size: 10px;
+    color: rgba(169, 196, 216, 0.75);
+}
+
+/* ── decorations added to the native password entry ────────────────────── */
+
+.solvionyx-greeter-entry-icon {
+    icon-size: 16px;
+    color: #A9C4D8;
+}
+
+.solvionyx-greeter-submit {
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    background-color: #0EA5FF;
+    border: 2px solid rgba(56, 189, 248, 0.55);
+    color: #FFFFFF;
+    margin-left: 10px;
+}
+
+.solvionyx-greeter-submit:hover,
+.solvionyx-greeter-submit:focus {
+    background-color: #10BFFF;
+    border-color: #38BDF8;
+}
+
+.solvionyx-greeter-submit:active {
+    background-color: #008CFF;
+}

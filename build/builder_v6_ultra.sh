@@ -746,6 +746,41 @@ sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/usr/share/pixmaps/solvionyx.
 sudo install -d "$CHROOT_DIR/usr/share/icons/hicolor/256x256/apps"
 sudo install -m 0644 "$SOLVIONYX_LOGO" "$CHROOT_DIR/usr/share/icons/hicolor/256x256/apps/solvionyx.png"
 
+# The square mark, separate from the wordmark. solvionyx-logo.png is 714x140,
+# so anything asking for a square icon (the greeter's 56px lockup slot, for
+# one) squashes it. This is the 222x222 white-ink mark, which is what those
+# slots actually want on a dark surface.
+_MARK="$BRANDING_SRC/logo/OS default logo dark mode.png"
+if [ -f "$_MARK" ]; then
+  sudo install -m 0644 "$_MARK" "$CHROOT_DIR/usr/share/pixmaps/solvionyx-mark.png"
+  log "✓ Solvionyx square mark installed (solvionyx-mark.png)"
+else
+  fail "Missing square mark: $_MARK"
+fi
+
+# Solvy's own icon, as a proper multi-size hicolor entry rather than one
+# oversized PNG. Every Solvy .desktop says Icon=solvy, so the launcher, the
+# tray and the welcome screen's Open Solvy card all resolve to this. Without
+# the size set they fell back to the stock `assistant` glyph.
+if [ -d "$BRANDING_SRC/solvy/icons" ]; then
+  _solvy_sizes=0
+  for _d in "$BRANDING_SRC"/solvy/icons/*x*/; do
+    [ -d "$_d" ] || continue
+    _sz="$(basename "$_d")"
+    [ -f "$_d/solvy.png" ] || continue
+    sudo install -d "$CHROOT_DIR/usr/share/icons/hicolor/$_sz/apps"
+    sudo install -m 0644 "$_d/solvy.png" \
+      "$CHROOT_DIR/usr/share/icons/hicolor/$_sz/apps/solvy.png"
+    _solvy_sizes=$((_solvy_sizes + 1))
+  done
+  [ "$_solvy_sizes" -gt 0 ] || fail "branding/solvy/icons has no <size>x<size>/solvy.png"
+  sudo install -m 0644 "$BRANDING_SRC/solvy/icons/256x256/solvy.png" \
+    "$CHROOT_DIR/usr/share/pixmaps/solvy.png"
+  log "✓ Solvy icon installed ($_solvy_sizes sizes + pixmap)"
+else
+  fail "Missing Solvy icon set: $BRANDING_SRC/solvy/icons"
+fi
+
 sudo install -d "$CHROOT_DIR/usr/share/backgrounds/solvionyx"
 sudo cp -a "$BRANDING_SRC/wallpapers/." "$CHROOT_DIR/usr/share/backgrounds/solvionyx/" || true
 
@@ -776,7 +811,7 @@ fi
 ###############################################################################
 if [ "$EDITION" = "gnome" ]; then
   log "Installing Solvionyx GNOME Shell extensions"
-  for _ext in solvionyx-dashboard@solviony.com; do
+  for _ext in solvionyx-dashboard@solviony.com solvionyx-greeter@solviony.com; do
     _src="$REPO_ROOT/gnome-extensions/$_ext"
     [ -d "$_src" ] || fail "Missing shell extension: gnome-extensions/$_ext"
     _dst="$CHROOT_DIR/usr/share/gnome-shell/extensions/$_ext"
@@ -1133,8 +1168,12 @@ disable-user-list=false
 [org/gnome/desktop/background]
 picture-uri='file://$AURORA_BG'
 picture-uri-dark='file://$AURORA_BG'
-primary-color='#1D6CA7'
-secondary-color='#1D6CA7'
+# 'zoom' fills the screen preserving aspect ratio -- correct at 1080p, 1440p
+# and 4K. 'stretched' would distort the mark in the wallpaper. This is the
+# greeter's background; .login-dialog only lays a dark scrim over it.
+picture-options='zoom'
+primary-color='#061522'
+secondary-color='#082B44'
 EOL
 
 # GDM's greeter is its own gnome-shell process with its own dconf profile --
@@ -1142,8 +1181,21 @@ EOL
 # shell theme (User Themes extension, see 01-solvionyx-ux.gschema.override)
 # has to be enabled here too or the login screen keeps GNOME's stock chrome.
 cat > /etc/dconf/db/gdm.d/03-solvionyx-shell-theme <<EOL
+# solvionyx-greeter is the Aurora branding overlay for the login screen: the
+# top-left lockup, the Create/Connect/Accelerate block, the labelled power
+# controls and the footer. Those positions come from LoginDialog's own
+# vfunc_allocate in JS, so CSS cannot produce them -- everything that IS
+# reachable from CSS lives in the Solvionyx-Aurora theme instead.
+#
+# It is decorative: it adds actors, routes power through GNOME's own
+# SystemActions, and never touches PAM, the user verifier, the user list,
+# session selection, accessibility or keyboard layout.
+#
+# Locked out? Run `solvionyx-greeter-rollback` from a TTY. It rewrites this
+# file (--overlay drops just the branding, --theme drops the CSS too,
+# --restore puts both back) and re-runs dconf update.
 [org/gnome/shell]
-enabled-extensions=['user-theme@gnome-shell-extensions.gcampax.github.com']
+enabled-extensions=['user-theme@gnome-shell-extensions.gcampax.github.com', 'solvionyx-greeter@solviony.com']
 disable-user-extensions=false
 
 [org/gnome/shell/extensions/user-theme]
@@ -2036,7 +2088,8 @@ sudo install -d "$CHROOT_DIR/etc/calamares"
 log "Installing Calamares shellprocess helper scripts"
 sudo install -d "$CHROOT_DIR/usr/local/bin"
 for _s in solvionyx-installer-common.sh solvionyx-mount-target solvionyx-unpack \
-          solvionyx-verify-target solvionyx-install-bootloader solvionyx-cleanup-installer; do
+          solvionyx-verify-target solvionyx-install-bootloader solvionyx-cleanup-installer \
+          solvionyx-greeter-rollback; do
   if [ -f "$REPO_ROOT/installer-scripts/$_s" ]; then
     copy_unix_file "$REPO_ROOT/installer-scripts/$_s" \
       "$CHROOT_DIR/usr/local/bin/$_s" 755

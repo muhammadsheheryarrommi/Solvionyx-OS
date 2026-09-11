@@ -110,76 +110,260 @@
   padding: 6px 12px;
 }
 
-/* ---- Lock screen, unlock dialog and the GDM greeter ----
+/* =====================================================================
+ * LOGIN AND LOCK SCREEN  (GDM 43.0 / GNOME Shell 43.9, Debian 12)
+ * =====================================================================
  *
- * GDM's greeter is a separate gnome-shell process; it picks this same file up
- * through the User Themes extension (see the gdm.d dconf keys in
- * build/builder_v6_ultra.sh), so the greeter is styled here rather than in a
- * standalone CSS file.
+ * How this reaches GDM
+ * --------------------
+ * The greeter is its own gnome-shell process running session mode `gdm`.
+ * That mode inherits `stylesheetName: 'gnome-shell.css'` from the
+ * `restrictive` parent mode, so it loads the SAME stylesheet a user session
+ * does -- which means the User Themes extension's `application_stylesheet`
+ * override reaches the greeter too. The gdm dconf profile
+ * (/etc/dconf/db/gdm.d/03-solvionyx-shell-theme) enables user-theme and
+ * points it at Solvionyx-Aurora. No second theme, no gresource patching, no
+ * gdm3.css: this one file styles the desktop, the greeter and the lock
+ * screen.
  *
- * `#lockDialogGroup` is screenShield.js's actor -- it is the LOCK screen, not
- * the greeter. The greeter's background comes from org.gnome.desktop.background
- * in the gdm dconf profile, which the builder already points at the Aurora
- * wallpaper.
+ * Main.loadTheme() passes this file as `application_stylesheet` and keeps
+ * upstream's compiled stylesheet as `default_stylesheet`, so these rules
+ * layer on top of stock GNOME rather than replacing it. Anything not
+ * mentioned here keeps working exactly as upstream ships it.
  *
- * The greeter logo is NOT set from CSS. St's stylesheet engine has no
- * pseudo-element support -- no ::before, no `content` -- so the usual web
- * trick of injecting a logo that way does nothing at all. GDM reads it from
- * the `logo` key in org.gnome.login-screen, which the builder points at
- * /usr/share/pixmaps/solvionyx.png.
+ * What CSS can and cannot reach
+ * -----------------------------
+ * LoginDialog is an St.Widget with its own vfunc_allocate. It positions
+ * children in JS, not CSS:
+ *
+ *   _getLogoBinAllocation()     -> bottom-centre, hard-coded
+ *   _getBannerAllocation()      -> top-centre, below the panel
+ *   _getCenterActorAllocation() -> dead centre (auth prompt, user list)
+ *
+ * So the concept's top-left logo, left-hand "Create / Connect / Accelerate"
+ * block, in-entry lock icon and circular arrow button are NOT reachable from
+ * here. Those live in gnome-extensions/solvionyx-greeter@solviony.com, which
+ * only adds decorative actors and never touches authentication. Everything
+ * below is the part that is genuinely CSS.
+ *
+ * The background image itself is NOT set here. The greeter draws the system
+ * background from org.gnome.desktop.background in the gdm dconf profile,
+ * which already points at the Aurora wallpaper and uses picture-options
+ * 'zoom' -- that is what scales correctly at 1080p, 1440p and 4K without
+ * distorting. `.login-dialog` only adds the dark scrim over it.
+ *
+ * Authentication, PAM, the user list, "Not listed?", session selection,
+ * accessibility, keyboard layout and the power menu are all untouched. This
+ * is purely visual.
  */
+
+/* ---- The scrim over the Aurora wallpaper ---- */
+.login-dialog,
+.unlock-dialog {
+  background-color: rgba(6, 21, 34, 0.55);   /* deep navy #061522 at 55% */
+}
+
+/* The lock screen's own backdrop. screenShield.js names this actor; it is
+ * the LOCK screen, not the greeter. Paint the wallpaper here so a locked
+ * session looks like the login screen instead of a blurred desktop. */
 #lockDialogGroup {
-  background-color: #1D6CA7;                    /* wallpaper-deep */
+  background-color: #061522;
   background-image: url("file:///usr/share/backgrounds/solvionyx/solvionyx-aurora.png");
   background-size: cover;
 }
 
-.login-dialog,
-.unlock-dialog {
-  background-color: rgba(18, 32, 43, 0.45);
-  border-radius: 28px;
-  padding: 32px;
+/* ---- Top panel in greeter and lock screen ----
+ * sessionMode gives the greeter panelStyle 'login-screen' and the lock
+ * screen 'unlock-screen'. Both get a transparent bar with white glyphs so
+ * the native clock (centre) and the accessibility / keyboard / network /
+ * sound / power controls (right) read against the dark background. These
+ * are GDM's real controls -- nothing here replaces them. */
+#panel.login-screen,
+#panel.unlock-screen {
+  background-color: transparent;
   color: #FFFFFF;
+  font-family: Inter, sans-serif;
+}
+
+#panel.login-screen .panel-button,
+#panel.unlock-screen .panel-button {
+  color: #FFFFFF;
+  border-radius: 14px;
+}
+
+#panel.login-screen .panel-button:hover,
+#panel.unlock-screen .panel-button:hover,
+#panel.login-screen .panel-button:active,
+#panel.unlock-screen .panel-button:active {
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+}
+
+/* The native date/time, top-centre. */
+#panel.login-screen .clock-display,
+#panel.unlock-screen .clock-display {
+  color: #FFFFFF;
+  font-weight: 600;
+  font-size: 15px;
+}
+
+/* ---- The glass panel ----
+ * Two different actors are centred depending on state: the user list before
+ * a user is picked, and the auth prompt after. Both get the same glass so
+ * the panel does not change shape mid-login. */
+.login-dialog-user-selection-box,
+.login-dialog .login-dialog-prompt-layout,
+.unlock-dialog .login-dialog-prompt-layout {
+  background-color: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 28px;                       /* radius-xl */
+  padding: 32px 40px;
+  spacing: 16px;
+  color: #FFFFFF;
+}
+
+/* ---- Avatar ---- */
+.login-dialog .user-icon,
+.unlock-dialog .user-icon,
+.login-dialog-user-list-item .user-widget .user-icon {
+  border-radius: 999px;
+  border: 3px solid rgba(14, 165, 255, 0.85);   /* #0EA5FF */
+  background-color: rgba(8, 43, 68, 0.6);
+}
+
+.login-dialog .user-icon StIcon,
+.unlock-dialog .user-icon StIcon {
+  color: #FFFFFF;
+}
+
+/* ---- Names and secondary text ---- */
+.login-dialog .user-widget-label,
+.unlock-dialog .user-widget-label {
+  color: #FFFFFF;
+  font-size: 20px;
+  font-weight: 600;
+  padding-top: 12px;
 }
 
 .login-dialog-banner,
-.login-dialog-user-selection-box,
-.login-dialog-label,
-.login-dialog-prompt-label,
+.login-dialog-message,
 .login-dialog-not-listed-label {
+  color: #A9C4D8;
+  font-size: 14px;
+}
+
+/* Stock sets .login-dialog { color: white } for the banner; keep it legible
+ * but hand the banner its own weight so a multi-line message set through
+ * org.gnome.login-screen banner-message-text reads as a subtitle. */
+.login-dialog-banner-view {
+  max-width: 30em;
+}
+
+/* ---- Password entry ---- */
+.login-dialog-prompt-entry,
+.unlock-dialog .login-dialog-prompt-entry {
+  background-color: rgba(6, 21, 34, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  color: #FFFFFF;
+  caret-color: #10BFFF;
+  selection-background-color: rgba(14, 165, 255, 0.45);
+  selected-color: #FFFFFF;
+  padding: 10px 18px;
+  min-width: 300px;
+  font-size: 15px;
+}
+
+.login-dialog-prompt-entry:focus,
+.unlock-dialog .login-dialog-prompt-entry:focus {
+  border-color: #0EA5FF;
+  background-color: rgba(6, 21, 34, 0.70);
+}
+
+.login-dialog-prompt-entry StLabel.hint-text {
+  color: rgba(169, 196, 216, 0.75);
+}
+
+/* St.PasswordEntry's own reveal control -- the eye in the concept. It is
+ * native; this only recolours it. */
+.login-dialog-prompt-entry StIcon,
+.login-dialog-prompt-entry .password-peek-icon {
+  color: #A9C4D8;
+}
+
+/* ---- The back/cancel chevron beside the entry ---- */
+.login-dialog .cancel-button,
+.login-dialog .modal-dialog-button.cancel-button,
+.unlock-dialog .cancel-button {
+  background-color: rgba(255, 255, 255, 0.10);
+  border: none;
+  border-radius: 999px;
+  color: #FFFFFF;
+  padding: 8px;
+}
+
+.login-dialog .cancel-button:hover,
+.login-dialog .cancel-button:focus,
+.unlock-dialog .cancel-button:hover {
+  background-color: rgba(14, 165, 255, 0.35);
   color: #FFFFFF;
 }
 
-.login-dialog-prompt-entry,
-.unlock-dialog .login-dialog-prompt-entry {
-  border-radius: 999px;
-  background-color: rgba(255, 255, 255, 0.92);
-  color: #12202B;
-  padding: 8px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.5);
-}
-
-.login-dialog-prompt-entry:focus {
-  border-color: #75CEEC;
-}
-
-.login-dialog-button-box .modal-dialog-button,
-.login-dialog-session-list-button {
-  border-radius: 14px;
+/* ---- User list ---- */
+.login-dialog-user-list-item {
+  border-radius: 20px;
+  padding: 10px 14px;
   color: #FFFFFF;
 }
 
 .login-dialog-user-list:expanded .login-dialog-user-list-item:selected,
 .login-dialog-user-list-item:focus,
 .login-dialog-user-list-item:hover {
-  background-color: rgba(47, 143, 224, 0.35);
-  border-radius: 14px;
+  background-color: rgba(14, 165, 255, 0.28);
   color: #FFFFFF;
 }
 
-.user-icon,
-.login-dialog-user-list-item .user-widget .avatar-new-icon {
+.login-dialog-user-list-item .login-dialog-timed-login-indicator {
+  background-color: #0EA5FF;
   border-radius: 999px;
+}
+
+/* "Not listed?" -- the manual username path. Kept, and made to read as a
+ * link rather than body text. */
+.login-dialog-not-listed-button {
+  border-radius: 14px;
+  padding: 6px 10px;
+}
+
+.login-dialog-not-listed-button:focus .login-dialog-not-listed-label,
+.login-dialog-not-listed-button:hover .login-dialog-not-listed-label {
+  color: #38BDF8;
+}
+
+/* ---- Session chooser (bottom-right, native) ---- */
+.login-dialog-session-list-button {
+  border-radius: 999px;
+  color: #FFFFFF;
+  background-color: rgba(255, 255, 255, 0.10);
+  padding: 8px;
+}
+
+.login-dialog-session-list-button:hover,
+.login-dialog-session-list-button:focus {
+  background-color: rgba(14, 165, 255, 0.35);
+}
+
+/* ---- Logo ----
+ * Placed bottom-centre by _getLogoBinAllocation(); the file comes from
+ * org.gnome.login-screen's `logo` key. Only its size is CSS's business. */
+.login-dialog-logo-bin {
+  padding: 24px;
+}
+
+/* ---- Caps Lock / error messages ---- */
+.login-dialog-message-warning,
+.caps-lock-warning-label {
+  color: #FFC46B;
 }
 
 /* ---- Notifications / OSD, kept close to Adwaita but on-brand radii ---- */
