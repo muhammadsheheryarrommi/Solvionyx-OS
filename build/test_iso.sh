@@ -69,10 +69,24 @@ check "EFI boot image present (boot/grub/efi.img or EFI/boot)" \
   sh -c "[ -f '$MNT_ISO/boot/grub/efi.img' ] || [ -d '$MNT_ISO/EFI' ] || [ -d '$MNT_ISO/efi' ]"
 check "fallback EFI loader EFI/boot/bootx64.efi" \
   sh -c "ls '$MNT_ISO'/EFI/[Bb][Oo][Oo][Tt]/[Bb][Oo][Oo][Tt][Xx]64.[Ee][Ff][Ii] >/dev/null 2>&1"
+# any_glob <pattern>...  -- true if ANY pattern matches at least one file.
+# `ls a b` is non-zero when *either* operand is missing, so passing two
+# candidate locations to one ls reported "missing" for an image that has the
+# file in one of them. This ISO stages under /live and has no /boot at all.
+any_glob() {
+  local p
+  for p in "$@"; do
+    # shellcheck disable=SC2086
+    set -- $p
+    [ -e "$1" ] && return 0
+  done
+  return 1
+}
+
 check "live kernel (vmlinuz) staged" \
-  sh -c "ls '$MNT_ISO'/live/vmlinuz* '$MNT_ISO'/boot/vmlinuz* >/dev/null 2>&1"
+  any_glob "$MNT_ISO/live/vmlinuz*" "$MNT_ISO/boot/vmlinuz*"
 check "live initrd staged" \
-  sh -c "ls '$MNT_ISO'/live/initrd* '$MNT_ISO'/boot/initrd* >/dev/null 2>&1"
+  any_glob "$MNT_ISO/live/initrd*" "$MNT_ISO/boot/initrd*"
 
 GRUBCFG="$(find "$MNT_ISO" -name grub.cfg 2>/dev/null | head -1)"
 if [ -n "$GRUBCFG" ]; then
@@ -245,11 +259,34 @@ head_ "8. Boot splash"
 ###############################################################################
 check "Solvionyx Plymouth theme installed" test -f "$R/usr/share/plymouth/themes/solvionyx/solvionyx.plymouth"
 check "Plymouth theme carries a logo" test -f "$R/usr/share/plymouth/themes/solvionyx/logo.png"
-if [ -e "$R/usr/share/plymouth/themes/default.plymouth" ]; then
-  if readlink -f "$R/usr/share/plymouth/themes/default.plymouth" | grep -q solvionyx; then
-    ok "default Plymouth theme is Solvionyx"
+# default.plymouth is an absolute symlink into /etc/alternatives. Resolved
+# from outside the image it points at the HOST's /etc/alternatives, which does
+# not exist -- so `-e` says "missing" and `readlink -f` follows it out of the
+# image entirely. Walk the chain manually, re-rooting each absolute hop at $R.
+resolve_in_root() {
+  local link="$1" target hops=0
+  while [ -L "$link" ] && [ "$hops" -lt 10 ]; do
+    target="$(readlink "$link")"
+    case "$target" in
+      /*) link="$R$target" ;;
+      *)  link="$(dirname "$link")/$target" ;;
+    esac
+    hops=$((hops+1))
+  done
+  printf '%s' "$link"
+}
+
+PLY_LINK="$R/usr/share/plymouth/themes/default.plymouth"
+if [ -L "$PLY_LINK" ] || [ -e "$PLY_LINK" ]; then
+  PLY_TARGET="$(resolve_in_root "$PLY_LINK")"
+  if printf '%s' "$PLY_TARGET" | grep -q solvionyx; then
+    if [ -f "$PLY_TARGET" ]; then
+      ok "default Plymouth theme is Solvionyx (-> ${PLY_TARGET#"$R"})"
+    else
+      bad "default.plymouth points at Solvionyx but the target is missing: ${PLY_TARGET#"$R"}"
+    fi
   else
-    bad "default Plymouth theme is not Solvionyx"
+    bad "default Plymouth theme is not Solvionyx (-> ${PLY_TARGET#"$R"})"
   fi
 else
   bad "no default.plymouth alternative set"
