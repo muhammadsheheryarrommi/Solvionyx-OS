@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# Solvionyx OS — pre-flight ISO test
+#
+# Checks a built ISO without booting it. The point is to catch, before the
+# image ever reaches a VM, the class of defect that only shows up minutes into
+# a manual install: a missing kernel, an installer script that was never
+# copied, an extension that will not load, a stylesheet that silently half
+# applies.
+#
+# Run inside the build VM, as root or with passwordless sudo:
+#   sudo bash build/test_iso.sh /path/to/Solvionyx-Aurora-*.iso
+#
+# Exit status is the number of failed checks, so `&& echo ok` is meaningful.
+
+set -uo pipefail
+
+ISO="${1:-}"
+[ -n "$ISO" ] || { echo "usage: $0 <iso>"; exit 64; }
+[ -f "$ISO" ] || { echo "no such ISO: $ISO"; exit 66; }
+
+PASS=0
+FAIL=0
+MNT_ISO="$(mktemp -d)"
+MNT_SQUASH="$(mktemp -d)"
+
+cleanup() {
+  mountpoint -q "$MNT_SQUASH" && umount "$MNT_SQUASH"
+  mountpoint -q "$MNT_ISO"    && umount "$MNT_ISO"
+  rmdir "$MNT_SQUASH" "$MNT_ISO" 2>/dev/null
+  return 0
+}
+trap cleanup EXIT
+
+ok()   { printf '  \033[32mPASS\033[0m  %s\n' "$*"; PASS=$((PASS+1)); }
+bad()  { printf '  \033[31mFAIL\033[0m  %s\n' "$*"; FAIL=$((FAIL+1)); }
+head_() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+
+# check <description> <command...>
+check() {
+  local desc="$1"; shift
+  if "$@" >/dev/null 2>&1; then ok "$desc"; else bad "$desc"; fi
+}
+
+###############################################################################
+head_ "1. ISO container"
+###############################################################################
+size_mb=$(( $(stat -c%s "$ISO") / 1024 / 1024 ))
+if [ "$size_mb" -ge 2000 ]; then ok "size ${size_mb} MB (>= 2000)"
+else bad "size ${size_mb} MB is implausibly small for a GNOME image"; fi
+
+if file -b "$ISO" | grep -qi 'ISO 9660'; then ok "is an ISO 9660 image"
+else bad "not an ISO 9660 image: $(file -b "$ISO")"; fi
+
+# An ISO that is not El Torito bootable will silently drop to the UEFI shell.
+if xorriso -indev "$ISO" -report_el_torito plain 2>/dev/null | grep -q 'El Torito'; then
+  ok "carries an El Torito boot record"
+else
+  bad "no El Torito boot record — the image will not boot"
+fi
+
+mount -o loop,ro "$ISO" "$MNT_ISO" 2>/dev/null \
+  && ok "mounts read-only" \
+  || { bad "could not mount the ISO — nothing else can be checked"; exit "$FAIL"; }
+
+###############################################################################
+head_ "2. Boot path"
+###############################################################################
+check "EFI boot image present (boot/grub/efi.img or EFI/boot)" \
+  sh -c "[ -f '$MNT_ISO/boot/grub/efi.img' ] || [ -d '$MNT_ISO/EFI' ] || [ -d '$MNT_ISO/efi' ]"
+check "fallback EFI loader EFI/boot/bootx64.efi" \
+  sh -c "ls '$MNT_ISO'/EFI/[Bb][Oo][Oo][Tt]/[Bb][Oo][Oo][Tt][Xx]64.[Ee][Ff][Ii] >/dev/null 2>&1"
+check "live kernel (vmlinuz) staged" \
+  sh -c "ls '$MNT_ISO'/live/vmlinuz* '$MNT_ISO'/boot/vmlinuz* >/dev/null 2>&1"
+check "live initrd staged" \
+  sh -c "ls '$MNT_ISO'/live/initrd* '$MNT_ISO'/boot/initrd* >/dev/null 2>&1"
+
+GRUBCFG="$(find "$MNT_ISO" -name grub.cfg 2>/dev/null | head -1)"
+if [ -n "$GRUBCFG" ]; then
+  ok "grub.cfg found ($(basename "$(dirname "$GRUBCFG")")/grub.cfg)"
+  # The user's reported flow depends on this exact entry existing.
+  if grep -qi 'installer only' "$GRUBCFG"; then
+    ok "grub menu offers the installer-only entry"
+  else
+    bad "grub menu has no 'Installer Only' entry"
+  fi
+else
+  bad "no grub.cfg anywhere on the ISO"
+fi
+
+###############################################################################
+head_ "3. Root filesystem"
+###############################################################################
+SQUASH="$(find "$MNT_ISO" -name 'filesystem.squashfs' -o -name '*.squashfs' 2>/dev/null | head -1)"
+if [ -z "$SQUASH" ]; then
+  bad "no squashfs on the ISO — there is no system to install"
+  exit "$FAIL"
+fi
+ok "squashfs found ($(du -h "$SQUASH" | cut -f1))"
+
+if mount -o loop,ro "$SQUASH" "$MNT_SQUASH" 2>/dev/null; then
+  ok "squashfs mounts"
+else
+  bad "squashfs will not mount"
+  exit "$FAIL"
+fi
+
+R="$MNT_SQUASH"
+
+# The defect that cost the most time historically: mksquashfs -e boot excluded
+# the kernel, so installs completed and then booted to nothing.
+if ls "$R"/boot/vmlinuz-* >/dev/null 2>&1; then
+  ok "kernel present inside the squashfs ($(ls "$R"/boot/vmlinuz-* | wc -l) found)"
+else
+  bad "NO KERNEL inside the squashfs — an install would boot to nothing"
+fi
+check "initramfs present inside the squashfs" \
+  sh -c "ls '$R'/boot/initrd.img-* >/dev/null 2>&1"
+check "/bin/bash present" test -x "$R/bin/bash"
+check "grub-install present" test -x "$R/usr/sbin/grub-install"
+
+for k in "$R"/boot/vmlinuz-*; do
+  [ -e "$k" ] || continue
+  v="${k##*/vmlinuz-}"
+  if [ -f "$R/lib/modules/$v/modules.dep" ]; then
+    ok "modules.dep present for $v"
+  else
+    bad "modules.dep missing for $v — depmod did not run"
+  fi
+done
+
+###############################################################################
+head_ "4. Identity and de-branding"
+###############################################################################
+if grep -q '^NAME="Solvionyx OS"' "$R/etc/os-release" 2>/dev/null; then
+  ok "os-release reports Solvionyx OS"
+else
+  bad "os-release does not report Solvionyx OS"
+fi
+if grep -qi 'debian' "$R/etc/motd" 2>/dev/null; then
+  bad "/etc/motd still mentions Debian"
+else
+  ok "/etc/motd is de-branded"
+fi
+if grep -qi 'debian' "$R/etc/issue" 2>/dev/null; then
+  bad "/etc/issue still mentions Debian"
+else
+  ok "/etc/issue is de-branded"
+fi
+
+###############################################################################
+head_ "5. Installer"
+###############################################################################
+check "Calamares binary present" test -x "$R/usr/bin/calamares"
+check "settings.conf present" test -f "$R/etc/calamares/settings.conf"
+for s in solvionyx-installer-common.sh solvionyx-mount-target solvionyx-unpack \
+         solvionyx-verify-target solvionyx-install-bootloader solvionyx-cleanup-installer; do
+  check "installer script $s is executable" test -x "$R/usr/local/bin/$s"
+done
+# Every shellprocess instance named in the sequence needs a matching config,
+# or the step is skipped in silence.
+if [ -f "$R/etc/calamares/settings.conf" ]; then
+  missing=0
+  for id in $(grep -oE 'shellprocess@[a-z-]+' "$R/etc/calamares/settings.conf" | sed 's/shellprocess@//' | sort -u); do
+    if [ ! -f "$R/etc/calamares/modules/shellprocess-$id.conf" ]; then
+      bad "shellprocess@$id has no shellprocess-$id.conf"
+      missing=1
+    fi
+  done
+  [ "$missing" -eq 0 ] && ok "every shellprocess instance has a config"
+fi
+
+###############################################################################
+head_ "6. Desktop: theme, dock, dashboard"
+###############################################################################
+check "Aurora GTK theme installed" test -f "$R/usr/share/themes/Solvionyx-Aurora/gtk-3.0/gtk.css"
+check "Aurora shell theme installed" test -f "$R/usr/share/themes/Solvionyx-Aurora/gnome-shell/gnome-shell.css"
+check "Aurora icon theme installed" test -f "$R/usr/share/icons/Solvionyx-Aurora/index.theme"
+check "Aurora wallpaper installed" test -f "$R/usr/share/backgrounds/solvionyx/solvionyx-aurora.png"
+
+EXT="$R/usr/share/gnome-shell/extensions/solvionyx-dashboard@solviony.com"
+check "dashboard extension installed" test -f "$EXT/extension.js"
+check "dashboard stylesheet installed" test -f "$EXT/stylesheet.css"
+check "dashboard schema compiled" test -f "$EXT/schemas/gschemas.compiled"
+if find "$EXT" -name '._*' 2>/dev/null | grep -q .; then
+  bad "AppleDouble (._*) files leaked into the extension"
+else
+  ok "no AppleDouble files in the extension"
+fi
+
+# Installing an extension does not enable it; only this key does.
+OVR="$R/usr/share/glib-2.0/schemas/01-solvionyx-ux.gschema.override"
+for uuid in user-theme@gnome-shell-extensions.gcampax.github.com \
+            dash-to-dock@micxgx.gmail.com \
+            solvionyx-dashboard@solviony.com; do
+  if grep -q "$uuid" "$OVR" 2>/dev/null; then
+    ok "enabled-extensions lists $uuid"
+  else
+    bad "enabled-extensions does NOT list $uuid — it will not load"
+  fi
+done
+
+# dconf only reads a system database the profile names.
+check "dconf user profile exists" test -f "$R/etc/dconf/profile/user"
+check "dconf gdm profile exists" test -f "$R/etc/dconf/profile/gdm"
+check "compiled dconf 'local' database exists" test -f "$R/etc/dconf/db/local"
+check "compiled dconf 'gdm' database exists" test -f "$R/etc/dconf/db/gdm"
+
+DOCK="$R/etc/dconf/db/local.d/04-solvionyx-dock"
+if [ -f "$DOCK" ]; then
+  grep -q "^dock-fixed=true"  "$DOCK" && ok "dock is fixed (always visible)"  || bad "dock-fixed is not true"
+  grep -q "^autohide=false"   "$DOCK" && ok "dock autohide is off"            || bad "dock autohide is not false"
+  grep -q "^dock-position='BOTTOM'" "$DOCK" && ok "dock is at the bottom"     || bad "dock is not at the bottom"
+else
+  bad "dock configuration 04-solvionyx-dock is missing"
+fi
+
+###############################################################################
+head_ "7. Shell stylesheets parse (St's own engine)"
+###############################################################################
+# St logs a warning and half-applies a broken stylesheet rather than failing,
+# so stderr is the only signal. Needs the chroot's own gjs plus
+# libgnome-shell.so, which is where Debian links St.
+if [ -x "$R/usr/bin/gjs" ] && [ -f "$R/usr/lib/gnome-shell/libgnome-shell.so" ]; then
+  for css in "/usr/share/themes/Solvionyx-Aurora/gnome-shell/gnome-shell.css" \
+             "/usr/share/gnome-shell/extensions/solvionyx-dashboard@solviony.com/stylesheet.css"; do
+    [ -f "$R$css" ] || { bad "stylesheet absent: $css"; continue; }
+    out="$(chroot "$R" /usr/bin/env \
+            GI_TYPELIB_PATH=/usr/lib/gnome-shell:/usr/lib/x86_64-linux-gnu/mutter-11 \
+            LD_PRELOAD=/usr/lib/gnome-shell/libgnome-shell.so \
+            /usr/bin/gjs -c "const {St, Gio} = imports.gi;
+              new St.Theme({ application_stylesheet: Gio.File.new_for_path('$css') });" 2>&1 || true)"
+    if printf '%s' "$out" | grep -qi 'parsing error\|St-WARNING'; then
+      bad "stylesheet does not parse: $css"
+      printf '%s\n' "$out" | sed 's/^/        /' | head -4
+    else
+      ok "stylesheet parses: $(basename "$css")"
+    fi
+  done
+else
+  bad "gjs or libgnome-shell.so missing — cannot parse-check stylesheets"
+fi
+
+###############################################################################
+head_ "8. Boot splash"
+###############################################################################
+check "Solvionyx Plymouth theme installed" test -f "$R/usr/share/plymouth/themes/solvionyx/solvionyx.plymouth"
+check "Plymouth theme carries a logo" test -f "$R/usr/share/plymouth/themes/solvionyx/logo.png"
+if [ -e "$R/usr/share/plymouth/themes/default.plymouth" ]; then
+  if readlink -f "$R/usr/share/plymouth/themes/default.plymouth" | grep -q solvionyx; then
+    ok "default Plymouth theme is Solvionyx"
+  else
+    bad "default Plymouth theme is not Solvionyx"
+  fi
+else
+  bad "no default.plymouth alternative set"
+fi
+if [ -d "$R/usr/share/plymouth/themes/debian-theme" ]; then
+  bad "Debian Plymouth theme is still installed"
+else
+  ok "Debian Plymouth theme removed"
+fi
+
+###############################################################################
+printf '\n\033[1m%d passed, %d failed\033[0m\n' "$PASS" "$FAIL"
+###############################################################################
+exit "$FAIL"
