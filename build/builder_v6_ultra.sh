@@ -587,6 +587,50 @@ if grep -q '^update_initramfs=no' /etc/initramfs-tools/update-initramfs.conf 2>/
 fi
 echo "[BUILD] ✓ initramfs updates re-enabled"
 
+# Drop every kernel but the newest BEFORE any initramfs is generated.
+#
+# mmdebstrap installs linux-image-amd64 during bootstrap; the apt upgrade in
+# the package phase then pulls a newer one and Debian keeps both. The image was
+# shipping 6.1.0-50 alongside 6.1.0-53 -- a second kernel, a second module
+# tree, and a second ~80 MB initramfs generated for a kernel nothing boots.
+#
+# Done here, before generation, so the time is saved as well as the space.
+# This touches boot, so it is deliberately conservative: it only ever removes
+# packages when a strictly newer one is installed, it never removes the one
+# the metapackage points at, and it aborts the build rather than leaving a
+# machine with no kernel at all.
+NEWEST_KERNEL="$(ls -1 /lib/modules 2>/dev/null | sort -V | tail -n1)"
+if [ -z "$NEWEST_KERNEL" ]; then
+  echo "[BUILD] FATAL: no kernel module trees under /lib/modules"
+  exit 1
+fi
+echo "[BUILD] newest kernel is $NEWEST_KERNEL"
+
+for _old in $(ls -1 /lib/modules 2>/dev/null | sort -V); do
+  [ "$_old" = "$NEWEST_KERNEL" ] && continue
+  _pkg="linux-image-$_old"
+  if dpkg-query -W -f='${Status}' "$_pkg" 2>/dev/null | grep -q "install ok installed"; then
+    echo "[BUILD] removing superseded kernel $_pkg"
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y "$_pkg" >/dev/null 2>&1 \
+      || echo "[BUILD] WARNING: could not purge $_pkg; leaving it in place"
+  fi
+  # A module tree with no owning package is dead weight either way.
+  if [ -d "/lib/modules/$_old" ] && \
+     ! dpkg-query -W -f='${Status}' "linux-image-$_old" 2>/dev/null | grep -q "install ok installed"; then
+    rm -rf "/lib/modules/$_old"
+    rm -f "/boot/vmlinuz-$_old" "/boot/initrd.img-$_old" \
+          "/boot/System.map-$_old" "/boot/config-$_old"
+  fi
+done
+
+# Whatever happened above, a bootable kernel has to remain.
+if [ ! -d "/lib/modules/$NEWEST_KERNEL" ] || [ ! -e "/boot/vmlinuz-$NEWEST_KERNEL" ]; then
+  echo "[BUILD] FATAL: kernel $NEWEST_KERNEL did not survive the cleanup"
+  ls -la /boot /lib/modules 2>&1 | sed 's/^/[BUILD]        /'
+  exit 1
+fi
+echo "[BUILD] ✓ single kernel retained: $NEWEST_KERNEL"
+
 # Resolve the REAL initramfs-tools binary. live-tools diverts
 # /usr/sbin/update-initramfs to its own wrapper; call the genuine one directly
 # so generation does not depend on that wrapper's behaviour. The live-boot

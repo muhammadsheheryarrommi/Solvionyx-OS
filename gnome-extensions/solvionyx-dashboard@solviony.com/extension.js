@@ -657,6 +657,193 @@ class SolvionyxTasksCard extends Card {
     }
 });
 
+// ── weather ──────────────────────────────────────────────────────────────────
+
+var WeatherCard = GObject.registerClass(
+class SolvionyxWeatherCard extends Card {
+    /* Real forecast data, no API key and no account.
+     *
+     * libgweather is already in the image -- gnome-shell depends on
+     * gir1.2-gweather-4.0 -- and it talks to met.no, which needs no
+     * credential. The location comes from org.gnome.shell.weather, the same
+     * setting GNOME Weather and the Shell's own date menu write, so a place
+     * set in either turns up here with no separate configuration.
+     *
+     * GWeather 4 requires application_id before enabled-providers; without it
+     * set_enabled_providers() fails an assertion and silently does nothing.
+     */
+    _init() {
+        super._init('Weather');
+        this._info = null;
+        this._updatedId = 0;
+        this._timer = 0;
+
+        try {
+            imports.gi.versions.GWeather = '4.0';
+            this._GWeather = imports.gi.GWeather;
+        } catch (e) {
+            this.setUnavailable('Weather is unavailable on this system');
+            return;
+        }
+
+        const location = this._configuredLocation();
+        if (!location) {
+            this._promptForLocation();
+            return;
+        }
+
+        this._buildUi();
+
+        try {
+            this._info = new this._GWeather.Info({
+                application_id: 'com.solviony.SolvionyxDashboard',
+                contact_info: 'https://solviony.com',
+                location,
+            });
+            this._info.set_enabled_providers(this._GWeather.Provider.MET_NO);
+            this._updatedId = this._info.connect('updated', () => this._render());
+            this._info.update();
+        } catch (e) {
+            this.setUnavailable('Could not start the weather service');
+            return;
+        }
+
+        // met.no asks for no more than hourly polling, and the data does not
+        // change faster than that either.
+        this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 1800, () => {
+            try { this._info.update(); } catch (e) {}
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    /** The place set in GNOME Weather or the Shell's date menu, or null. */
+    _configuredLocation() {
+        try {
+            const world = this._GWeather.Location.get_world();
+            if (!world)
+                return null;
+            const settings = new Gio.Settings({ schema_id: 'org.gnome.shell.weather' });
+            const stored = settings.get_value('locations');
+            const n = stored ? stored.n_children() : 0;
+            for (let i = 0; i < n; i++) {
+                // deserialize() is an instance method on the world root, not
+                // a static on Location.
+                const loc = world.deserialize(stored.get_child_value(i));
+                if (loc)
+                    return loc;
+            }
+        } catch (e) {
+            logError(e, '[solvionyx-dashboard] reading weather location');
+        }
+        return null;
+    }
+
+    _promptForLocation() {
+        this.body.destroy_all_children();
+        this.body.add_child(wrapped(new St.Label({
+            text: 'No location set yet.',
+            style_class: 'solvionyx-muted',
+        })));
+        const button = new St.Button({
+            style_class: 'solvionyx-pill-button',
+            label: 'Choose a location',
+            can_focus: true,
+        });
+        button.connect('clicked', () => {
+            // Hand off to whichever weather UI exists rather than building a
+            // location picker here; whatever is set there lands in the same
+            // GSettings key this card reads.
+            const app = Shell.AppSystem.get_default().lookup_app('org.gnome.Weather.desktop');
+            if (app)
+                app.activate();
+            else
+                Gio.AppInfo.launch_default_for_uri('https://solviony.com/support', null);
+            closeDashboard();
+        });
+        this.body.add_child(button);
+    }
+
+    _buildUi() {
+        const now = new St.BoxLayout({ style_class: 'solvionyx-weather-now' });
+        this._icon = new St.Icon({
+            icon_name: 'weather-severe-alert-symbolic',
+            style_class: 'solvionyx-weather-icon',
+            icon_size: 42,
+        });
+        now.add_child(this._icon);
+
+        const text = new St.BoxLayout({ vertical: true, x_expand: true });
+        this._temp = new St.Label({ text: '--', style_class: 'solvionyx-weather-temp' });
+        this._conditions = wrapped(new St.Label({
+            text: 'Fetching forecast…',
+            style_class: 'solvionyx-muted',
+        }));
+        text.add_child(this._temp);
+        text.add_child(this._conditions);
+        now.add_child(text);
+        this.body.add_child(now);
+
+        this._hours = new St.BoxLayout({ style_class: 'solvionyx-weather-hours' });
+        this.body.add_child(this._hours);
+    }
+
+    _render() {
+        try {
+            if (!this._info || !this._info.is_valid()) {
+                this._conditions.text = 'Forecast unavailable right now';
+                return;
+            }
+            this.setBadge(this._info.get_location_name());
+            this._temp.text = this._info.get_temp();
+            // get_sky() is the useful half ("Overcast"); get_conditions() is
+            // often just "-" when there is nothing notable happening.
+            const conditions = this._info.get_conditions();
+            this._conditions.text = (conditions && conditions !== '-')
+                ? conditions : this._info.get_sky();
+            this._icon.icon_name = this._info.get_symbolic_icon_name();
+
+            this._hours.destroy_all_children();
+            const forecast = this._info.get_forecast_list() || [];
+            for (const entry of forecast.slice(0, 4)) {
+                const [ok, stamp] = entry.get_value_update();
+                if (!ok)
+                    continue;
+                const when = GLib.DateTime.new_from_unix_local(stamp);
+                const col = new St.BoxLayout({
+                    vertical: true,
+                    style_class: 'solvionyx-weather-hour',
+                });
+                col.add_child(new St.Label({
+                    text: when.format('%H:%M'),
+                    style_class: 'solvionyx-weather-hour-time',
+                }));
+                col.add_child(new St.Icon({
+                    icon_name: entry.get_symbolic_icon_name(),
+                    icon_size: 16,
+                    style_class: 'solvionyx-weather-hour-icon',
+                }));
+                col.add_child(new St.Label({
+                    text: entry.get_temp(),
+                    style_class: 'solvionyx-weather-hour-temp',
+                }));
+                this._hours.add_child(col);
+            }
+        } catch (e) {
+            logError(e, '[solvionyx-dashboard] rendering weather');
+        }
+    }
+
+    destroy() {
+        if (this._timer) { GLib.source_remove(this._timer); this._timer = 0; }
+        try {
+            if (this._info && this._updatedId)
+                this._info.disconnect(this._updatedId);
+        } catch (e) {}
+        this._info = null;
+        super.destroy();
+    }
+});
+
 // ── the dashboard sheet ──────────────────────────────────────────────────────
 
 var Dashboard = GObject.registerClass(
@@ -675,6 +862,7 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
         const row1 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
         const row2 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
         const row3 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
+        const row4 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
 
         // One broken widget must not take the dashboard down -- but it must not
         // vanish either. The first version only called logError() here, so when
@@ -717,10 +905,12 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
         add(row3, CalendarCard, 'Calendar');
         add(row3, TasksCard, 'Tasks');
         add(row3, FocusCard, 'Focus');
+        add(row4, WeatherCard, 'Weather');
 
         sheet.add_child(row1);
         sheet.add_child(row2);
         sheet.add_child(row3);
+        sheet.add_child(row4);
         this.contentLayout.add_child(sheet);
 
         const closeButton = this.addButton({

@@ -241,6 +241,12 @@ zero references anywhere in the repo besides itself and this file. The entire
 `tools/solvy/` directory (the duplicate tree, plus `solvy.service` and
 `solvy_3.0_amd64.deb`, neither referenced anywhere either) has been deleted.
 
+**Superseded by Milestone 3, Task 1:** this PyQt5 `solvy.py` was subsequently
+deleted outright, not merely installed correctly -- `solviony-ai/solvy/solvy.py`
+no longer exists. The paragraph below describes the state between Prompt A and
+Milestone 3 and is kept only so the history reads straight. Milestone 3's own
+section is the current account.
+
 This PyQt5 `solvy.py` (now correctly installed via Commit 3, still present at
 `solviony-ai/solvy/`) is separate from the new GTK-based Phase 2/3 AI pieces in
 `solviony-ai/*.py` (ai_launcher, ai_service, solvy-tray, solvy-cli, solvy-quick) — those
@@ -462,6 +468,11 @@ leftover: `solviony-ai/solvy/solviony-ai/solvy/...` -- a nested, fully unreferen
 duplicate directory tree, unrelated to the Solvy consolidation itself but found while in
 there. `voice/` (wake-word/STT engines) relocated to `/opt/solvionyx-ai/voice/` rather
 than deleted -- Task 3 replaces their *content*, not this pass.
+
+> **Updated 2026-09-14.** `solvionyx-ai.service` is no longer a system unit at
+> all -- see "Solvy: Solviony Cloud" below. The dedicated `solvionyx-ai` system
+> user has been removed and the builder deletes a stale one. The paragraph
+> immediately below describes the intermediate state.
 
 Kept and fixed:
 - `solvionyx-ai.service` ran `User=root`. Now runs as a dedicated `solvionyx-ai` system
@@ -913,3 +924,77 @@ node work needs a real Linux filesystem, not a host-shared mount).
 
 For quick checks that don't need a full build, inspect the chroot directly after the
 package stage rather than rebuilding from scratch.
+
+---
+
+## Solvy: Solviony Cloud as the default provider (2026-09-14)
+
+Solvy authenticated as nobody. It read a machine-wide OpenAI or Gemini key from
+`/etc/solvionyx/ai.env`, which no shipped image has — builds log `ai.env not
+found` — so every install answered every question with "No API keys configured",
+behind a first-run dialog asking the user to paste their own key. The flagship
+feature shipped switched off.
+
+It now tries **Solviony Cloud first**, sending the conversation to
+`CLOUD_AI_CHAT_URL` with the Sanctum bearer token `solviony_id` already obtains
+through the device flow. Bring-your-own-key is the fallback, not the path.
+
+**The OS holds no model-provider key of its own, and must not.** One shipped in
+the image is the same extractable credential on every install with an unbounded
+bill attached — the same class of mistake as Hard Rule 1's Secure Boot key.
+
+**`solvionyx-ai.service` is a per-user unit now, not a system unit.** This was
+forced, not stylistic:
+
+- the Solviony ID token lives in the **user's** keyring, which a system service
+  running as another account cannot read — the cloud provider is impossible in
+  the old shape, not merely awkward;
+- it listened on `127.0.0.1:8765` with **no authentication**. Tolerable while it
+  held one machine-wide key; with a per-user token it means one local user
+  spending another's quota and reading their conversation history.
+
+So: one instance per session, listening on a socket in `$XDG_RUNTIME_DIR` (0700
+by the kernel, 0600 on the socket). Isolation from filesystem permissions rather
+than from an access check. No fixed TCP port for two logins to collide on. Every
+front end reaches it through `solviony-ai/solvy_endpoint.py`; nothing should
+hard-code a URL again.
+
+**Still outstanding:** `POST /api/ai/chat` on `cloud.solviony.com` does not
+exist. Cloud exposes auth and sync only. A 404 is treated as "provider
+unavailable" and falls through, so this ships safely before the endpoint does —
+but until it exists, Solvy tells the user it cannot reach the cloud. Per Hard
+Rule 5 that endpoint is not this repo's to build.
+
+## Build reproducibility (2026-09-14)
+
+`build/builder_v6_ultra.sh` re-execs from a snapshot of itself **and copies the
+whole repo to a temp tree**, pointing `REPO_ROOT` there.
+
+Both halves were learned the hard way. bash reads a script incrementally from an
+open descriptor, so editing it mid-build shifts bytes under the running shell —
+one build stepped straight over a newly inserted install step and logged the
+steps either side of it. And the builder reads `branding/`, `welcome-app/`,
+`solviony-ai/` from the working tree at whatever moment each copy step runs, so
+editing assets mid-build mixes versions — one build installed a *user* unit into
+`/etc/systemd/system` because the file was rewritten between the snapshot and
+the copy.
+
+Do not remove either guard. Editing the tree during a build is now safe, which
+is the point.
+
+## Testing
+
+Three harnesses, all runnable without booting:
+
+- `build/test_iso.sh <iso>` — mounts the image and its squashfs and asserts ~70
+  things: boot path, kernel *inside* the squashfs, installer scripts, theme and
+  extension wiring, dconf databases, stylesheet parsing, de-branding. Exit
+  status is the failure count.
+- `build/check_shell_extensions.sh` — loads the real St/Clutter typelibs and
+  flags `this.<prop> = new X()` where the property's GType rejects X. It checks
+  **types, not names**: an earlier name-only version failed a build on correct
+  upstream code.
+- `build/test_welcome_app.sh` — runs the Welcome screen under Xvfb through
+  `Gtk.Application.run()` and counts *mapped* widgets. It must drive the real
+  activation path: an earlier harness called `show_all()` itself and so passed
+  while the shipped app rendered an empty window.

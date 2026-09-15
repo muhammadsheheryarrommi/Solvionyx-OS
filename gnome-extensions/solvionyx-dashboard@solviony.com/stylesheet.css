@@ -328,3 +328,45 @@
     font-size: 11px;
     color: #8A3323;
 }
+
+/* ── weather ───────────────────────────────────────────────────────────── */
+
+.solvionyx-weather-now {
+    spacing: 14px;
+}
+
+.solvionyx-weather-icon {
+    icon-size: 42px;
+    color: #2F8FE0;
+}
+
+.solvionyx-weather-temp {
+    font-size: 26px;
+    font-weight: 300;
+    color: #12202B;
+}
+
+.solvionyx-weather-hours {
+    spacing: 14px;
+    padding-top: 8px;
+}
+
+.solvionyx-weather-hour {
+    spacing: 4px;
+}
+
+.solvionyx-weather-hour-time {
+    font-size: 11px;
+    color: #4A5C68;
+}
+
+.solvionyx-weather-hour-icon {
+    icon-size: 16px;
+    color: #4A5C68;
+}
+
+.solvionyx-weather-hour-temp {
+    font-size: 12px;
+    font-weight: 600;
+    color: #12202B;
+}

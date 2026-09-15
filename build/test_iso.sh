@@ -122,10 +122,20 @@ R="$MNT_SQUASH"
 
 # The defect that cost the most time historically: mksquashfs -e boot excluded
 # the kernel, so installs completed and then booted to nothing.
-if ls "$R"/boot/vmlinuz-* >/dev/null 2>&1; then
-  ok "kernel present inside the squashfs ($(ls "$R"/boot/vmlinuz-* | wc -l) found)"
+KERNEL_COUNT=$(ls "$R"/boot/vmlinuz-* 2>/dev/null | wc -l | tr -d ' ')
+if [ "$KERNEL_COUNT" -ge 1 ]; then
+  ok "kernel present inside the squashfs ($KERNEL_COUNT found)"
 else
   bad "NO KERNEL inside the squashfs — an install would boot to nothing"
+fi
+# The bootstrap pulls linux-image-amd64 and the later upgrade pulls a newer
+# one; Debian keeps both. A second kernel is a second module tree and a second
+# ~80 MB initramfs for something nothing boots.
+if [ "$KERNEL_COUNT" -gt 1 ]; then
+  bad "$KERNEL_COUNT kernels shipped — superseded ones should have been purged"
+  ls "$R"/boot/vmlinuz-* | sed "s|$R|    |"
+else
+  ok "only one kernel ships"
 fi
 check "initramfs present inside the squashfs" \
   sh -c "ls '$R'/boot/initrd.img-* >/dev/null 2>&1"
