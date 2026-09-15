@@ -75,6 +75,9 @@ CONFIG_PATH = os.path.join(CONFIG_DIR, "welcome.json")
 
 SUPPORT_URL = "https://solviony.com/support"
 STORE_URL = "https://store.solviony.com"
+DOCS_URL = "https://solviony.com/docs"
+COMMUNITY_URL = "https://solviony.com/community"
+WHATS_NEW_URL = "https://solviony.com/aurora"
 
 
 # ── helpers carried over from the Qt implementation ──────────────────────────
@@ -225,7 +228,7 @@ class FeatureCard(Gtk.Button):
     Enter/Space activation and accessible naming come from GTK rather than
     being re-implemented."""
 
-    def __init__(self, icon_name, title, description, on_click):
+    def __init__(self, icon_name, title, description, on_click, action_label=None):
         super().__init__()
         self.get_style_context().add_class("feature-card")
         self.set_relief(Gtk.ReliefStyle.NONE)
@@ -260,12 +263,20 @@ class FeatureCard(Gtk.Button):
         # The description wraps to one line on some cards and two on others.
         # Packed from the END with expand, the arrow sits on the same baseline
         # across the row instead of riding up under the shorter ones.
-        arrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        arrow.set_halign(Gtk.Align.CENTER)
-        arrow.set_valign(Gtk.Align.END)
-        arrow.get_style_context().add_class("card-arrow")
-        arrow.add(_icon("go-next-symbolic", Gtk.IconSize.BUTTON))
-        box.pack_end(arrow, False, False, 0)
+        # A labelled action rather than a bare arrow: "Get Started" says what
+        # the card does, where an arrow only says that something happens.
+        action = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        action.set_halign(Gtk.Align.CENTER)
+        action.set_valign(Gtk.Align.END)
+        pip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        pip.get_style_context().add_class("card-arrow")
+        pip.add(_icon("go-next-symbolic", Gtk.IconSize.BUTTON))
+        action.pack_start(pip, False, False, 0)
+        if action_label:
+            al = Gtk.Label(label=action_label)
+            al.get_style_context().add_class("card-action-label")
+            action.pack_start(al, False, False, 0)
+        box.pack_end(action, False, False, 0)
 
         self.add(box)
         self.connect("clicked", lambda _b: on_click())
@@ -305,7 +316,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         root.pack_start(self._build_header(), False, False, 0)
         root.pack_start(self._build_hero(), False, False, 0)
         root.pack_start(self._build_cards(), False, False, 0)
-        root.pack_start(self._build_support(), False, False, 0)
+        root.pack_start(self._build_secondary(), False, False, 0)
         root.pack_start(self._build_actions(), False, False, 0)
         root.pack_start(self._build_footer(), False, False, 0)
 
@@ -351,6 +362,11 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         edition.get_style_context().add_class("brand-edition")
         edition.set_xalign(0.0)
         words.pack_start(edition, False, False, 0)
+        tagline = Gtk.Label(
+            label="P E O P L E   T E C H N O L O G Y   A   B R I G H T E R   T O M O R R O W")
+        tagline.get_style_context().add_class("brand-tagline")
+        tagline.set_xalign(0.0)
+        words.pack_start(tagline, False, False, 0)
         row.pack_start(words, False, False, 0)
 
         row.pack_start(Gtk.Box(), True, True, 0)      # spacer
@@ -415,20 +431,39 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         title.set_line_wrap(True)
         left.pack_start(title, False, False, 0)
 
-        kicker = Gtk.Label(label="C R E A T E     C O N N E C T     A C C E L E R A T E")
-        kicker.get_style_context().add_class("hero-kicker")
-        kicker.set_xalign(0.0)
-        left.pack_start(kicker, False, False, 0)
+        lede = Gtk.Label(label="A faster, smarter, and more open computing experience.")
+        lede.get_style_context().add_class("hero-lede")
+        lede.set_xalign(0.0)
+        lede.set_line_wrap(True)
+        lede.set_max_width_chars(52)
+        lede.set_margin_top(6)
+        left.pack_start(lede, False, False, 0)
 
-        body = Gtk.Label(label="Let's get you set up and ready to explore a faster, "
-                               "smarter, and more open computing experience.")
+        body = Gtk.Label(label="Everything you need to create, connect, and accelerate "
+                               "is right here. Let's get you set up.")
         body.get_style_context().add_class("hero-body")
         body.set_xalign(0.0)
         body.set_line_wrap(True)
         body.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        body.set_max_width_chars(46)
-        body.set_margin_top(8)
+        body.set_max_width_chars(52)
+        body.set_margin_top(4)
         left.pack_start(body, False, False, 0)
+
+        # The three words as icon + label pills rather than one letter-spaced
+        # string, per the concept.
+        pills = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=26)
+        pills.set_margin_top(14)
+        for icon_name, word in (("weather-storm-symbolic", "C R E A T E"),
+                                ("system-users-symbolic", "C O N N E C T"),
+                                ("network-cellular-signal-excellent-symbolic",
+                                 "A C C E L E R A T E")):
+            pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            pill.add(_icon(icon_name, Gtk.IconSize.BUTTON, "hero-pill-icon"))
+            lbl = Gtk.Label(label=word)
+            lbl.get_style_context().add_class("hero-pill-label")
+            pill.add(lbl)
+            pills.pack_start(pill, False, False, 0)
+        left.pack_start(pills, False, False, 0)
 
         row.pack_start(left, False, False, 0)
         row.pack_start(Gtk.Box(), True, True, 0)
@@ -468,17 +503,20 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         flow.set_column_spacing(14)
         flow.set_margin_bottom(16)
 
-        for icon_name, title, desc, handler in (
+        for icon_name, title, desc, handler, action in (
             (_best_icon_name(["solvy", "system-users-symbolic"]), "Open Solvy",
-             "Get help from Solvy, your AI assistant.", self.open_solvy),
+             "Get help from Solvy, your AI assistant.", self.open_solvy,
+             "Get Started"),
             ("network-wireless-symbolic", "Connect to Wi-Fi",
-             "Get online and access the world.", self.open_wifi),
+             "Get online and access the world.", self.open_wifi, "Set Up"),
             ("software-update-available-symbolic", "Check for Updates",
-             "Keep your system secure and up to date.", self.check_updates),
+             "Keep your system secure and up to date.", self.check_updates,
+             "Check Now"),
             ("system-software-install-symbolic", "Visit Solvionyx Store",
-             "Discover and install apps, themes, and tools.", self.open_store),
+             "Discover and install apps, themes, and tools.", self.open_store,
+             "Open Store"),
         ):
-            flow.add(FeatureCard(icon_name, title, desc, handler))
+            flow.add(FeatureCard(icon_name, title, desc, handler, action))
 
         # GtkFlowBox wraps each child in a focusable GtkFlowBoxChild, so Tab
         # stopped twice per card -- once on the wrapper, once on the button.
@@ -490,40 +528,71 @@ class WelcomeWindow(Gtk.ApplicationWindow):
 
     # -- support --------------------------------------------------------------
 
-    def _build_support(self):
-        btn = Gtk.Button()
-        btn.get_style_context().add_class("support-row")
-        btn.set_relief(Gtk.ReliefStyle.NONE)
-        btn.get_accessible().set_name("Get Support")
-        btn.set_margin_bottom(16)
+    def _build_secondary(self):
+        """The concept's four secondary links, where the old design had one
+        full-width Get Support bar.
 
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        Every one of them goes somewhere real. Learn the Basics and Join the
+        Community open documented URLs; What's New opens the release notes
+        shipped with the image when present, and falls back to the website
+        when not. Nothing here is a placeholder that does nothing.
+        """
+        flow = Gtk.FlowBox()
+        flow.set_valign(Gtk.Align.START)
+        flow.set_max_children_per_line(4)
+        flow.set_min_children_per_line(1)
+        flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        flow.set_homogeneous(True)
+        flow.set_row_spacing(10)
+        flow.set_column_spacing(10)
+        flow.set_margin_bottom(14)
+
+        for icon_name, title, desc, handler in (
+            ("accessories-dictionary-symbolic", "Learn the Basics",
+             "Explore guides, tips, and tutorials.", self.open_docs),
+            ("help-browser-symbolic", "Get Support",
+             "Help, documentation, and community.", self.open_support),
+            ("system-users-symbolic", "Join the Community",
+             "Be part of something bigger.", self.open_community),
+            ("starred-symbolic", "What's New",
+             "See new features in Aurora.", self.open_whats_new),
+        ):
+            flow.add(self._secondary_tile(icon_name, title, desc, handler))
+
+        for child in flow.get_children():
+            child.set_can_focus(False)
+        return flow
+
+    def _secondary_tile(self, icon_name, title, desc, handler):
+        btn = Gtk.Button()
+        btn.get_style_context().add_class("secondary-tile")
+        btn.set_relief(Gtk.ReliefStyle.NONE)
+        btn.get_accessible().set_name(title)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         row.set_margin_top(12)
         row.set_margin_bottom(12)
         row.set_margin_start(14)
-        row.set_margin_end(14)
+        row.set_margin_end(12)
+        row.pack_start(_icon(icon_name, Gtk.IconSize.BUTTON, "secondary-icon"),
+                       False, False, 0)
 
-        ring = Gtk.Box()
-        ring.get_style_context().add_class("card-icon-ring")
-        ring.add(_icon("help-browser-symbolic", Gtk.IconSize.DND, "card-icon"))
-        row.pack_start(ring, False, False, 0)
-
-        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        t = Gtk.Label(label="Get Support")
-        t.get_style_context().add_class("card-title")
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        t = Gtk.Label(label=title)
+        t.get_style_context().add_class("secondary-title")
         t.set_xalign(0.0)
         text.pack_start(t, False, False, 0)
-        d = Gtk.Label(label="Help, documentation, and community resources.")
-        d.get_style_context().add_class("card-desc")
+        d = Gtk.Label(label=desc)
+        d.get_style_context().add_class("secondary-desc")
         d.set_xalign(0.0)
+        d.set_line_wrap(True)
+        d.set_max_width_chars(26)
         text.pack_start(d, False, False, 0)
-        row.pack_start(text, False, False, 0)
-
-        row.pack_start(Gtk.Box(), True, True, 0)
+        row.pack_start(text, True, True, 0)
         row.pack_start(_icon("go-next-symbolic", Gtk.IconSize.BUTTON), False, False, 0)
 
         btn.add(row)
-        btn.connect("clicked", lambda _b: self.open_support())
+        btn.connect("clicked", lambda _b: handler())
         return btn
 
     # -- primary actions ------------------------------------------------------
@@ -650,9 +719,28 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                     "Solvionyx Store could not be opened.")
 
     def open_support(self):
-        if _try_popen(["xdg-open", SUPPORT_URL], silent=True) is None:
-            self._error("Could not open support",
-                        f"Visit {SUPPORT_URL} in a browser.")
+        self._open_url(SUPPORT_URL, "support")
+
+    def open_docs(self):
+        self._open_url(DOCS_URL, "the documentation")
+
+    def open_community(self):
+        self._open_url(COMMUNITY_URL, "the community")
+
+    def open_whats_new(self):
+        """Release notes shipped with the image when there are any, the
+        website otherwise -- so this works offline on a fresh install."""
+        for path in ("/usr/share/doc/solvionyx/RELEASE-NOTES.md",
+                     "/usr/share/solvionyx/RELEASE-NOTES.md"):
+            if os.path.exists(path):
+                if _try_popen(["xdg-open", path], silent=True) is not None:
+                    return
+        self._open_url(WHATS_NEW_URL, "the release notes")
+
+    def _open_url(self, url, what):
+        if _try_popen(["xdg-open", url], silent=True) is None:
+            self._error(f"Could not open {what}",
+                        f"Visit {url} in a browser.")
 
     def open_language_settings(self):
         for cmd in (["gnome-control-center", "region"],

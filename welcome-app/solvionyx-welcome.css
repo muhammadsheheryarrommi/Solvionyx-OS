@@ -329,3 +329,71 @@ button.secondary-action.signed-in {
     font-size: 12px;
     color: @aurora_text_dim;
 }
+
+/* ── concept refinements ───────────────────────────────────────────────── */
+
+.brand-tagline {
+    font-size: 8px;
+    color: alpha(@aurora_cyan, 0.85);
+    letter-spacing: 2px;
+    padding-top: 2px;
+}
+
+.hero-lede {
+    font-size: 16px;
+    color: @aurora_text;
+}
+
+.hero-pill-icon {
+    color: @aurora_cyan_hi;
+}
+
+.hero-pill-label {
+    font-size: 10px;
+    font-weight: 600;
+    color: @aurora_text_dim;
+    letter-spacing: 1px;
+}
+
+.card-action-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: @aurora_cyan_hi;
+}
+
+/* ── secondary tiles (Learn / Support / Community / What's New) ─────────── */
+
+button.secondary-tile {
+    background-image: none;
+    background-color: alpha(@aurora_blue, 0.45);
+    border: 1px solid alpha(@aurora_cyan, 0.22);
+    border-radius: 14px;
+    color: @aurora_text;
+    box-shadow: none;
+    padding: 0;
+}
+
+button.secondary-tile:hover {
+    background-color: alpha(@aurora_cyan, 0.18);
+    border-color: @aurora_cyan;
+}
+
+button.secondary-tile:focus {
+    outline: 2px solid @aurora_cyan_hi;
+    outline-offset: -3px;
+}
+
+.secondary-icon {
+    color: @aurora_cyan_hi;
+}
+
+.secondary-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: @aurora_text;
+}
+
+.secondary-desc {
+    font-size: 11px;
+    color: @aurora_text_dim;
+}
