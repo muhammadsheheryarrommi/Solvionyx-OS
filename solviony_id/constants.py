@@ -6,7 +6,19 @@ purpose (see the package __init__ docstring)."""
 SERVER = "https://solviony.com"
 CLOUD_SERVER = "https://cloud.solviony.com"
 
-CLIENT_ID = "a240a20e-0c62-4798-adb3-4ccdaf5b6d36"
+# The PUBLIC device-authorization client. Public is not a detail -- it is the
+# whole reason the device grant is usable here: a distributed OS cannot hold a
+# client_secret, because every install ships the same one and it is extractable
+# from a file on disk in seconds.
+#
+# The previous client (a240a20e-...) was registered as CONFIDENTIAL. Its grant
+# types were right and it was not revoked; it simply had a secret, so the very
+# first poll came back
+#     400 invalid_request -- hint: "Check the `client_secret` parameter"
+# and sign-in died two seconds after showing the code. Replaced 2026-09-15 with
+# a client created as `passport:client --device --public`; the old one is left
+# in place and untouched.
+CLIENT_ID = "a2c02e4d-277f-4e8d-af57-9f2e53a56ae2"
 
 DEVICE_CODE_URL = f"{SERVER}/oauth/device/code"
 TOKEN_URL = f"{SERVER}/oauth/token"
