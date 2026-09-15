@@ -106,10 +106,21 @@ if [ -z "${SOLVIONYX_BUILD_SNAPSHOT:-}" ]; then
   # The tree is ~51 MB without .git, so a copy costs a second and removes the
   # whole class of problem.
   _snapdir="$(mktemp -d "${TMPDIR:-/var/tmp}/solvionyx-tree-XXXXXXXX")"
+  # The loose db.key.b64 / db.crt.b64 in the repo ROOT are excluded: they are
+  # untracked leftovers that decode to a real private key, and the build does
+  # not read them. The patterns are anchored to ./ on purpose -- an unanchored
+  # --exclude='db.key*' matches by basename and would also have swallowed
+  # secureboot/db.key, silently turning signing off.
+  #
+  # secureboot/ itself IS copied, because signing needs it. The snapshot
+  # directory is 0700 and the build runs as root, which is no weaker than
+  # where that key already sits.
   tar -C "$REPO_ROOT" \
       --exclude=.git --exclude=solvionyx_build --exclude='*.iso' \
       --exclude='*.log' --exclude=__pycache__ \
+      --exclude='./db.key.b64' --exclude='./db.crt.b64' \
       -cf - . | tar -C "$_snapdir" -xf -
+  chmod 700 "$_snapdir"
 
   export SOLVIONYX_BUILD_SNAPSHOT="$_snapshot"
   export SOLVIONYX_BUILD_TREE="$_snapdir"
@@ -189,15 +200,25 @@ umount_chroot_fs() {
   # near the top). Safe to unlink while running: the kernel keeps the open
   # descriptor alive until the process exits.
   [ -n "${SOLVIONYX_BUILD_SNAPSHOT:-}" ] && rm -f "$SOLVIONYX_BUILD_SNAPSHOT"
-  # The frozen asset tree, however, is read from all the way through, so it
-  # can only go once the build is genuinely over.
+  return 0
+}
+
+# The frozen asset tree is read from all the way through the build, so it can
+# only be removed when the process is genuinely finished. It deliberately does
+# NOT live in umount_chroot_fs(): that is called mid-build during the clean
+# phase, and putting the removal there deleted the tree seconds after creating
+# it. The build then ran for another nine thousand log lines before the first
+# step that actually reads a snapshot file failed.
+_cleanup_build_tree() {
   [ -n "${SOLVIONYX_BUILD_TREE:-}" ] && [ -d "${SOLVIONYX_BUILD_TREE}" ] \
     && rm -rf "${SOLVIONYX_BUILD_TREE}"
   return 0
 }
 
+# ERR calls fail(), which exits, which fires the EXIT trap -- so the tree is
+# cleaned on both the success and the failure path without being named twice.
 trap 'umount_chroot_fs; fail "Build failed at line $LINENO"' ERR
-trap 'umount_chroot_fs' EXIT
+trap 'umount_chroot_fs; _cleanup_build_tree' EXIT
 
 ###############################################################################
 # CHROOT EXEC WRAPPER
