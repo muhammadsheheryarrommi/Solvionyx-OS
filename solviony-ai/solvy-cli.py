@@ -4,45 +4,34 @@ Solvy CLI - Command-line interface for Solvionyx AI Assistant
 Usage: solvy "your question here"
 """
 
+# Solvy's local service moved from 127.0.0.1:8765 to a per-user Unix socket
+# under $XDG_RUNTIME_DIR. solvy_endpoint.py carries the reasoning: the service
+# is a per-user unit now so it can read the signed-in user's Solviony ID token,
+# and a fixed unauthenticated TCP port would have let any local user spend that
+# quota and read that conversation history.
 import sys
-import json
-import urllib.request
-import urllib.error
+sys.path.insert(0, "/opt/solvionyx-ai")
+import solvy_endpoint
 
-SERVICE_URL = "http://127.0.0.1:8765"
 
 def query_ai(prompt):
     """Send query to AI service and return response"""
     try:
-        # Check if service is running
-        health_req = urllib.request.Request(f"{SERVICE_URL}/health")
-        urllib.request.urlopen(health_req, timeout=2)
-    except:
-        print("❌ Error: Solvy service is not running")
-        print("   Start it with: sudo systemctl start solvionyx-ai.service")
+        result = solvy_endpoint.query(prompt)
+    except ConnectionError:
+        print("Solvy's AI service is not running.")
+        print("   Start it with: systemctl --user start solvionyx-ai.service")
         return None
-    
-    # Send query
-    try:
-        data = json.dumps({"prompt": prompt}).encode('utf-8')
-        req = urllib.request.Request(
-            f"{SERVICE_URL}/query",
-            data=data,
-            headers={'Content-Type': 'application/json'}
-        )
-        
-        response = urllib.request.urlopen(req, timeout=30)
-        result = json.loads(response.read().decode('utf-8'))
-        
-        if result.get('status') == 'success':
-            return result.get('response', 'No response')
-        else:
-            return f"❌ Error: {result.get('response', 'Unknown error')}"
-            
-    except urllib.error.URLError as e:
-        return f"❌ Network error: {e}"
     except Exception as e:
-        return f"❌ Error: {e}"
+        return f"Error: {e}"
+
+    if result.get('status') == 'success':
+        return result.get('response', 'No response')
+    # The unconfigured case is not an error the user caused -- say what to do
+    # about it rather than printing a failure.
+    if result.get('reason') == 'not_configured':
+        return result.get('message', 'Solvy is not set up yet.')
+    return f"Error: {result.get('message') or result.get('response') or 'Unknown error'}"
 
 def main():
     if len(sys.argv) < 2:

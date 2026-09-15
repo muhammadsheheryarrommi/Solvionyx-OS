@@ -20,7 +20,8 @@ Pipeline, entirely local except the one explicit opt-in:
      /etc/solvionyx/voice.env does this fall through to Google's
      recognize_google() -- see stt_engine.py's module docstring.
   5. Send the transcribed text to ai_service.py's existing /query endpoint
-     (127.0.0.1:8765) -- reuses Milestone 3 Task 2's LLM logic and
+     (a per-user Unix socket, see solvy_endpoint.py) -- reuses Milestone 3
+     Task 2's LLM logic and
      conversation history verbatim rather than duplicating it here.
   6. Speak the reply via TTSEngine (pyttsx3, already existed).
 
@@ -51,7 +52,11 @@ from tts_engine import TTSEngine
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
-AI_SERVICE_URL = "http://127.0.0.1:8765/query"
+# Solvy's local service moved from 127.0.0.1:8765 to a per-user Unix socket
+# under $XDG_RUNTIME_DIR -- see solvy_endpoint.py. The voice agent is already
+# a per-user unit, so it lands in the right session automatically.
+sys.path.insert(0, "/opt/solvionyx-ai")
+import solvy_endpoint
 
 MAX_UTTERANCE_SECONDS = 12
 SILENCE_TIMEOUT_SECONDS = 1.5
@@ -75,17 +80,18 @@ def _notify(title: str, body: str, icon: str = "audio-input-microphone") -> None
 
 def _query_ai_service(prompt: str) -> str:
     try:
-        data = json.dumps({"prompt": prompt}).encode()
-        req = urllib.request.Request(
-            AI_SERVICE_URL, data=data, headers={"Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            result = json.loads(resp.read().decode())
+        result = solvy_endpoint.query(prompt)
         if result.get("status") == "success":
             return result.get("response", "")
+        if result.get("reason") == "not_configured":
+            # Spoken aloud, so keep it short and actionable.
+            return ("Solvy isn't set up yet. Sign in with your Solviony ID "
+                    "in the Welcome app to start using me.")
         return f"Sorry, I couldn't get an answer: {result.get('message', 'unknown error')}"
-    except (urllib.error.URLError, TimeoutError) as exc:
-        return f"Sorry, the AI service isn't reachable: {exc}"
+    except ConnectionError:
+        return "Sorry, my AI service isn't running right now."
+    except Exception as exc:
+        return f"Sorry, something went wrong: {exc}"
 
 
 class VoiceAgent:

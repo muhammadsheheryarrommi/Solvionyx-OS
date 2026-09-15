@@ -1,35 +1,52 @@
 [Unit]
-Description=Solvionyx AI Background Service
-After=network-online.target
-Wants=network-online.target
+# Solvy's local AI service.
+#
+# THIS IS A USER UNIT, NOT A SYSTEM UNIT. It used to be a system service
+# running as a dedicated `solvionyx-ai` account and listening on
+# 127.0.0.1:8765. That shape cannot work now that Solvy authenticates as the
+# signed-in person:
+#
+#   * the Solviony ID token lives in the USER's keyring, which a system
+#     service running as another account cannot read at all; and
+#   * an unauthenticated localhost port let any local user query the service.
+#     Harmless-ish while it held one machine-wide API key; with a per-user
+#     token it would mean one user spending another's quota and reading their
+#     conversation history.
+#
+# As a user unit there is one instance per logged-in person, each with its own
+# keyring access, its own history, and its own socket under $XDG_RUNTIME_DIR
+# (0700 by the kernel, 0600 on the socket). No shared state to leak, and no
+# fixed TCP port for two simultaneous sessions to fight over.
+#
+# This also puts it alongside the units it works with -- solviony-id-agent and
+# solvy-voice-agent were already user units; this was the odd one out.
+Description=Solvy AI service (per-user)
+After=graphical-session.target
+PartOf=graphical-session.target
 
 [Service]
 Type=simple
-# Milestone 3, Task 1: was User=root -- this is a network-facing service
-# (OpenAI/Gemini calls) listening on 127.0.0.1:8765. The solvionyx-ai
-# system user is created by the builder (useradd --system --no-create-home
-# --shell /usr/sbin/nologin) specifically for this unit. EnvironmentFile=
-# is read by systemd itself (the manager, running as root) before it drops
-# privileges to User=, so this user never needs read access to
-# /etc/solvionyx/ai.env directly -- it stays root:root 600.
-User=solvionyx-ai
-Group=solvionyx-ai
-WorkingDirectory=/opt/solvionyx-ai
+# EnvironmentFile is optional and root-owned 600. It carries the OPTIONAL
+# bring-your-own OpenAI/Gemini keys. systemd (running as the user manager)
+# cannot read a root-owned 600 file, so keys set that way now live in the
+# user's own config; the system path is kept for an administrator who wants to
+# set a machine-wide fallback and is willing to make it readable.
 EnvironmentFile=-/etc/solvionyx/ai.env
+EnvironmentFile=-%h/.config/solvionyx/ai.env
 ExecStart=/usr/bin/python3 /opt/solvionyx-ai/ai_service.py
-Restart=always
+Restart=on-failure
 RestartSec=10
 StandardOutput=journal
 StandardError=journal
 
-# Security hardening -- comparable to solviony-id-agent.service's own
-# posture (that one's a user unit and never runs as root by construction;
-# this is the system-unit equivalent of the same principle).
+# Hardening. Lighter than the old system unit's because a user service already
+# cannot reach anything the user cannot, but the cheap ones still apply.
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ProtectHome=true
+ProtectHome=read-only
+ReadWritePaths=%t
 ReadOnlyPaths=/opt/solvionyx-ai
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical-session.target

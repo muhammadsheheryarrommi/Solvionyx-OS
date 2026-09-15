@@ -12,7 +12,14 @@ import subprocess
 import urllib.request
 import json
 
-SERVICE_URL = "http://127.0.0.1:8765"
+# Solvy's local service moved from 127.0.0.1:8765 to a per-user Unix socket
+# under $XDG_RUNTIME_DIR. solvy_endpoint.py carries the reasoning: the service
+# is a per-user unit now so it can read the signed-in user's Solviony ID token,
+# and a fixed unauthenticated TCP port would have let any local user spend that
+# quota and read that conversation history.
+import sys
+sys.path.insert(0, "/opt/solvionyx-ai")
+import solvy_endpoint
 
 class SolvyTray:
     def __init__(self):
@@ -68,19 +75,17 @@ class SolvyTray:
     def update_status(self):
         """Update service status in menu"""
         try:
-            req = urllib.request.Request(f"{SERVICE_URL}/health")
-            response = urllib.request.urlopen(req, timeout=2)
-            data = json.loads(response.read().decode('utf-8'))
-            
+            data = solvy_endpoint.status()
             providers = data.get('providers', [])
             if providers:
-                provider_str = ", ".join(providers)
-                self.status_item.set_label(f"Status: Connected ({provider_str})")
+                self.status_item.set_label(f"Status: Ready ({', '.join(providers)})")
                 self.indicator.set_icon("face-smile")
             else:
-                self.status_item.set_label("Status: Connected (demo mode)")
+                # "demo mode" implied Solvy could still answer. It cannot --
+                # every query returns a setup prompt -- so say so.
+                self.status_item.set_label("Status: Not set up - sign in with Solviony ID")
                 self.indicator.set_icon("face-uncertain")
-        except:
+        except Exception:
             self.status_item.set_label("Status: Service offline")
             self.indicator.set_icon("face-sad")
         

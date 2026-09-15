@@ -285,6 +285,38 @@ else
 fi
 
 ###############################################################################
+head_ "6c. Solvy"
+###############################################################################
+check "AI service installed" test -x "$R/opt/solvionyx-ai/ai_service.py"
+check "shared endpoint helper installed" test -f "$R/opt/solvionyx-ai/solvy_endpoint.py"
+# It must be a USER unit: the service reads the signed-in user's Solviony ID
+# token from their keyring, which a system service cannot do, and an
+# unauthenticated localhost port would let any local user spend that quota.
+check "AI service is a per-user unit" test -f "$R/usr/lib/systemd/user/solvionyx-ai.service"
+if [ -f "$R/etc/systemd/system/solvionyx-ai.service" ]; then
+  bad "AI service is STILL installed as a system unit"
+else
+  ok "no stale system unit for the AI service"
+fi
+if grep -q '^User=solvionyx-ai' "$R/usr/lib/systemd/user/solvionyx-ai.service" 2>/dev/null; then
+  bad "user unit still carries User=solvionyx-ai — that only applies to system units"
+else
+  ok "user unit does not try to set User="
+fi
+# Every Solvy front end imports solvy_endpoint; a stale TCP URL means it never
+# reaches the service.
+if grep -rl 'http://127\.0\.0\.1:8765' "$R/opt/solvionyx-ai"/*.py 2>/dev/null | grep -q .; then
+  bad "a Solvy client still points at the old TCP endpoint"
+else
+  ok "no Solvy client uses the old TCP endpoint"
+fi
+if grep -q 'CLOUD_AI_CHAT_URL' "$R/usr/lib/solvionyx/solviony_id/constants.py" 2>/dev/null; then
+  ok "Solviony Cloud AI endpoint is defined"
+else
+  bad "Solviony Cloud AI endpoint constant is missing"
+fi
+
+###############################################################################
 head_ "7. Shell stylesheets parse (St's own engine)"
 ###############################################################################
 # St logs a warning and half-applies a broken stylesheet rather than failing,

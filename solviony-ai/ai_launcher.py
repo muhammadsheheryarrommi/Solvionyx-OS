@@ -17,7 +17,14 @@ except ImportError:
     print("ERROR: GTK3 not available")
     sys.exit(1)
 
-SERVICE_URL = "http://127.0.0.1:8765"
+# Solvy's local service moved from 127.0.0.1:8765 to a per-user Unix socket
+# under $XDG_RUNTIME_DIR. solvy_endpoint.py carries the reasoning: the service
+# is a per-user unit now so it can read the signed-in user's Solviony ID token,
+# and a fixed unauthenticated TCP port would have let any local user spend that
+# quota and read that conversation history.
+import sys
+sys.path.insert(0, "/opt/solvionyx-ai")
+import solvy_endpoint
 
 class AIAssistantWindow(Gtk.Window):
     def __init__(self):
@@ -69,14 +76,21 @@ class AIAssistantWindow(Gtk.Window):
     def check_service(self):
         """Check if AI service is running"""
         try:
-            req = Request(f"{SERVICE_URL}/health")
-            with urlopen(req, timeout=2) as response:
-                data = json.loads(response.read().decode())
-                providers = ", ".join(data.get('providers', [])) or "None (demo mode)"
-                self.status_label.set_markup(f"<b>Status:</b> <span color='green'>Connected</span> | <b>Providers:</b> {providers}")
-                return False
-        except Exception as e:
-            self.status_label.set_markup(f"<b>Status:</b> <span color='red'>Service not available</span>\nPlease configure API keys in /etc/solvionyx/ai.env")
+            data = solvy_endpoint.status()
+            providers = data.get('providers', [])
+            if providers:
+                self.status_label.set_markup(
+                    "<b>Status:</b> <span color='green'>Ready</span> | "
+                    f"<b>Provider:</b> {', '.join(providers)}")
+            else:
+                self.status_label.set_markup(
+                    "<b>Status:</b> <span color='orange'>Not set up</span>\n"
+                    "Sign in with Solviony ID, or add your own API key.")
+            return False
+        except Exception:
+            self.status_label.set_markup(
+                "<b>Status:</b> <span color='red'>Service not running</span>\n"
+                "systemctl --user start solvionyx-ai.service")
             return False
     
     def on_send(self, widget):
@@ -93,38 +107,42 @@ class AIAssistantWindow(Gtk.Window):
     def query_ai(self, prompt):
         """Query AI service"""
         try:
-            data = json.dumps({"prompt": prompt}).encode('utf-8')
-            req = Request(
-                f"{SERVICE_URL}/query",
-                data=data,
-                headers={'Content-Type': 'application/json'}
-            )
-            
-            with urlopen(req, timeout=30) as response:
-                result = json.loads(response.read().decode())
-                
-                if result.get('status') == 'success':
-                    provider = result.get('provider', 'unknown')
-                    response_text = result.get('response', '')
-                    self.response_buffer.set_text(f"You: {prompt}\n\nAI ({provider}):\n{response_text}")
-                    
-                    # Send notification if window not focused
-                    if not self.is_active():
-                        notification = Notify.Notification.new(
-                            "Solvy Response",
-                            response_text[:200] + ("..." if len(response_text) > 200 else ""),
-                            "dialog-information"
-                        )
-                        notification.show()
-                else:
-                    error_msg = result.get('message', 'Unknown error')
-                    self.response_buffer.set_text(f"You: {prompt}\n\nError: {error_msg}\n\nPlease configure API keys in /etc/solvionyx/ai.env")
-        
-        except URLError as e:
-            self.response_buffer.set_text(f"You: {prompt}\n\nError: Service not available.\nPlease check if solvionyx-ai.service is running.")
+            result = solvy_endpoint.query(prompt)
+
+            if result.get('status') == 'success':
+                provider = result.get('provider', 'unknown')
+                response_text = result.get('response', '')
+                self.response_buffer.set_text(
+                    f"You: {prompt}\n\nSolvy ({provider}):\n{response_text}")
+
+                # Send notification if window not focused
+                if not self.is_active():
+                    notification = Notify.Notification.new(
+                        "Solvy Response",
+                        response_text[:200] + ("..." if len(response_text) > 200 else ""),
+                        "dialog-information"
+                    )
+                    notification.show()
+            elif result.get('reason') == 'not_configured':
+                # Not a failure -- Solvy has simply never been set up. Say what
+                # to do, and do not point at /etc/solvionyx/ai.env any more:
+                # signing in with Solviony ID is the supported path and needs
+                # no key at all.
+                self.response_buffer.set_text(
+                    f"You: {prompt}\n\n"
+                    + result.get('message', 'Solvy is not set up yet.'))
+            else:
+                self.response_buffer.set_text(
+                    f"You: {prompt}\n\nError: "
+                    + (result.get('message') or 'Unknown error'))
+
+        except ConnectionError as e:
+            self.response_buffer.set_text(
+                f"You: {prompt}\n\nSolvy's service is not running.\n"
+                "Start it with: systemctl --user start solvionyx-ai.service")
         except Exception as e:
-            self.response_buffer.set_text(f"You: {prompt}\n\nError: {str(e)}")
-        
+            self.response_buffer.set_text(f"You: {prompt}\n\nError: {e}")
+
         return False
 
 def main():

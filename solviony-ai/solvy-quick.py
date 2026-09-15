@@ -11,7 +11,14 @@ import json
 import urllib.request
 import urllib.error
 
-SERVICE_URL = "http://127.0.0.1:8765"
+# Solvy's local service moved from 127.0.0.1:8765 to a per-user Unix socket
+# under $XDG_RUNTIME_DIR. solvy_endpoint.py carries the reasoning: the service
+# is a per-user unit now so it can read the signed-in user's Solviony ID token,
+# and a fixed unauthenticated TCP port would have let any local user spend that
+# quota and read that conversation history.
+import sys
+sys.path.insert(0, "/opt/solvionyx-ai")
+import solvy_endpoint
 
 class QuickDialog(Gtk.Window):
     def __init__(self):
@@ -84,24 +91,22 @@ class QuickDialog(Gtk.Window):
     def process_query(self, query):
         """Process the query and show notification"""
         try:
-            # Send query to service
-            data = json.dumps({"prompt": query}).encode('utf-8')
-            req = urllib.request.Request(
-                f"{SERVICE_URL}/query",
-                data=data,
-                headers={'Content-Type': 'application/json'}
-            )
-            
-            response = urllib.request.urlopen(req, timeout=30)
-            result = json.loads(response.read().decode('utf-8'))
-            
+            result = solvy_endpoint.query(query)
             if result.get('status') == 'success':
-                answer = result.get('response', 'No response')
-                self.show_notification("Solvy", answer)
+                self.show_notification("Solvy", result.get('response', 'No response'))
+            elif result.get('reason') == 'not_configured':
+                # Not an error the user caused; tell them how to fix it.
+                self.show_notification(
+                    "Solvy needs setting up",
+                    result.get('message', 'Sign in with Solviony ID to use Solvy.'))
             else:
-                error = result.get('response', 'Unknown error')
-                self.show_notification("Solvy - Error", error)
-                
+                self.show_notification(
+                    "Solvy - Error",
+                    result.get('message') or result.get('response') or 'Unknown error')
+        except ConnectionError:
+            self.show_notification(
+                "Solvy is not running",
+                "Start it with: systemctl --user start solvionyx-ai.service")
         except Exception as e:
             self.show_notification("Solvy - Error", f"Could not reach service: {e}")
         

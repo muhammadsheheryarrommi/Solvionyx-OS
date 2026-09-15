@@ -87,10 +87,36 @@ if [ -z "${SOLVIONYX_BUILD_SNAPSHOT:-}" ]; then
   _snapshot="$(mktemp "${TMPDIR:-/var/tmp}/solvionyx-builder-XXXXXXXX")"
   cat "${BASH_SOURCE[0]}" > "$_snapshot"
   chmod 700 "$_snapshot"
+
+  # Snapshot the ASSETS too, not just this script.
+  #
+  # Freezing the script alone was only half the problem. The builder reads
+  # branding/, welcome-app/, solviony-ai/, gnome-extensions/ and the rest
+  # straight from the working tree, at whatever moment each copy step happens
+  # to run -- which is minutes or hours into the build. Editing any of them
+  # mid-build silently mixes versions into the image.
+  #
+  # That is not hypothetical either: on 2026-09-14 a build copied
+  # solvionyx-ai.service AFTER it had been rewritten from a system unit to a
+  # user unit, installing a user unit into /etc/systemd/system, while
+  # solvy_endpoint.py -- added in the same edit -- was never copied at all
+  # because that step did not exist in the frozen script. Every Solvy client
+  # in that image would have failed on import.
+  #
+  # The tree is ~51 MB without .git, so a copy costs a second and removes the
+  # whole class of problem.
+  _snapdir="$(mktemp -d "${TMPDIR:-/var/tmp}/solvionyx-tree-XXXXXXXX")"
+  tar -C "$REPO_ROOT" \
+      --exclude=.git --exclude=solvionyx_build --exclude='*.iso' \
+      --exclude='*.log' --exclude=__pycache__ \
+      -cf - . | tar -C "$_snapdir" -xf -
+
   export SOLVIONYX_BUILD_SNAPSHOT="$_snapshot"
-  export SOLVIONYX_SCRIPT_DIR="$SCRIPT_DIR"
-  export SOLVIONYX_REPO_ROOT="$REPO_ROOT"
-  log "Running from snapshot $_snapshot (source: ${BASH_SOURCE[0]})"
+  export SOLVIONYX_BUILD_TREE="$_snapdir"
+  export SOLVIONYX_SCRIPT_DIR="$_snapdir/build"
+  export SOLVIONYX_REPO_ROOT="$_snapdir"
+  log "Running from snapshot $_snapshot"
+  log "Assets frozen at $_snapdir (source: $REPO_ROOT)"
   exec bash "$_snapshot" "$@"
 fi
 # The snapshot is deleted by umount_chroot_fs, which the EXIT trap installed
@@ -163,6 +189,10 @@ umount_chroot_fs() {
   # near the top). Safe to unlink while running: the kernel keeps the open
   # descriptor alive until the process exits.
   [ -n "${SOLVIONYX_BUILD_SNAPSHOT:-}" ] && rm -f "$SOLVIONYX_BUILD_SNAPSHOT"
+  # The frozen asset tree, however, is read from all the way through, so it
+  # can only go once the build is genuinely over.
+  [ -n "${SOLVIONYX_BUILD_TREE:-}" ] && [ -d "${SOLVIONYX_BUILD_TREE}" ] \
+    && rm -rf "${SOLVIONYX_BUILD_TREE}"
   return 0
 }
 
@@ -1676,6 +1706,17 @@ sudo install -d "$CHROOT_DIR/etc/solvionyx"
 # not here -- see that definition's comment for why.
 
 # Core AI service files
+# Shared client helper. Every Solvy front end imports it from
+# /opt/solvionyx-ai, so a missing copy breaks the CLI, the tray, the quick
+# dialog, the launcher and the voice agent at once -- fail rather than ship
+# that.
+if [ -f "$REPO_ROOT/solviony-ai/solvy_endpoint.py" ]; then
+  copy_unix_file "$REPO_ROOT/solviony-ai/solvy_endpoint.py" \
+    "$CHROOT_DIR/opt/solvionyx-ai/solvy_endpoint.py" 644
+else
+  fail "Missing solviony-ai/solvy_endpoint.py"
+fi
+
 if [ -f "$REPO_ROOT/solviony-ai/ai_service.py" ]; then
   copy_unix_file "$REPO_ROOT/solviony-ai/ai_service.py" "$CHROOT_DIR/opt/solvionyx-ai/ai_service.py" 755
   log "✓ AI service copied (line endings fixed)"
@@ -1730,21 +1771,32 @@ else
   log "✗ WARNING: ai.env not found"
 fi
 
-# Dedicated system user for the AI service -- Milestone 3, Task 1. No
-# shell, no home: this unit only ever needs to listen on 127.0.0.1:8765
-# and call out to OpenAI/Gemini, nothing that needs a login shell or a
-# home directory to write into.
+# No dedicated system user any more. The AI service was a system unit running
+# as `solvionyx-ai` on 127.0.0.1:8765; it is now a PER-USER unit, because:
+#
+#   * Solvy authenticates as the signed-in person, and the Solviony ID token
+#     lives in that user's keyring -- unreadable by a separate system account,
+#     so the cloud provider is impossible in the old shape; and
+#   * that TCP port had no authentication, so any local user could query it.
+#     Tolerable while it held one machine-wide key; with a per-user token it
+#     would mean one user spending another's quota and reading their history.
+#
+# Each session now gets its own instance and its own socket under
+# $XDG_RUNTIME_DIR. Remove a stale account left by an older build.
 sudo chroot "$CHROOT_DIR" /bin/bash -c "
-  id -u solvionyx-ai >/dev/null 2>&1 || \
-  useradd --system --no-create-home --shell /usr/sbin/nologin solvionyx-ai
+  id -u solvionyx-ai >/dev/null 2>&1 && userdel solvionyx-ai 2>/dev/null || true
 " || true
+sudo rm -f "$CHROOT_DIR/etc/systemd/system/solvionyx-ai.service"
+sudo rm -f "$CHROOT_DIR/etc/systemd/system/multi-user.target.wants/solvionyx-ai.service"
 
-# Install systemd service
+# Install the per-user systemd unit.
 if [ -f "$REPO_ROOT/solviony-ai/solvionyx-ai.service" ]; then
-  copy_unix_file "$REPO_ROOT/solviony-ai/solvionyx-ai.service" "$CHROOT_DIR/etc/systemd/system/solvionyx-ai.service" 644
-  log "✓ Systemd service installed (line endings fixed)"
+  sudo install -d "$CHROOT_DIR/usr/lib/systemd/user"
+  copy_unix_file "$REPO_ROOT/solviony-ai/solvionyx-ai.service" \
+    "$CHROOT_DIR/usr/lib/systemd/user/solvionyx-ai.service" 644
+  log "✓ Solvy AI user unit installed"
 else
-  log "✗ WARNING: solvionyx-ai.service not found"
+  fail "Missing solviony-ai/solvionyx-ai.service"
 fi
 
 # Install desktop launchers
@@ -1802,9 +1854,12 @@ else
   log "✗ WARNING: solvy-onboarding.py not found at $ONBOARDING_SRC"
 fi
 
-# Enable service
-log "Enabling AI service..."
-sudo chroot "$CHROOT_DIR" /bin/bash -c "systemctl enable solvionyx-ai.service 2>&1 || true"
+# Enable for every user. `systemctl --global enable` writes into
+# /etc/systemd/user/..., which applies to each user's manager at login --
+# the user-unit equivalent of the old system-wide enable, and the same
+# mechanism solvy-voice-agent already uses.
+log "Enabling Solvy AI service for all users..."
+sudo chroot "$CHROOT_DIR" /bin/bash -c "systemctl --global enable solvionyx-ai.service 2>&1 || true"
 
 log "Solvionyx AI Assistant (Solvy) installation complete"
 log "Phase 2 features: CLI tool, quick dialog, system tray, notifications"

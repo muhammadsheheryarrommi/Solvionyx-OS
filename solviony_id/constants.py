@@ -15,6 +15,16 @@ USER_URL = f"{SERVER}/api/user"
 CLOUD_DEVICE_TOKEN_URL = f"{CLOUD_SERVER}/api/auth/device-token"
 CLOUD_SYNC_REGISTER_URL = f"{CLOUD_SERVER}/api/sync/register"
 
+# Solvy's first-party model endpoint. Called with the Sanctum bearer token
+# that CLOUD_DEVICE_TOKEN_URL returns, so the OS never holds a model-provider
+# key of its own -- shipping one in the image would put the same extractable
+# credential on every install.
+#
+# NOT YET LIVE. Cloud currently exposes auth and sync only. Solvy treats a 404
+# here as "this provider is unavailable" and falls through to a user-supplied
+# OpenAI or Gemini key, so nothing breaks before the endpoint exists.
+CLOUD_AI_CHAT_URL = f"{CLOUD_SERVER}/api/ai/chat"
+
 DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
 REFRESH_GRANT_TYPE = "refresh_token"
 
