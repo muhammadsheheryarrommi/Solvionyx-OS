@@ -35,6 +35,38 @@ ok()   { printf '  \033[32mPASS\033[0m  %s\n' "$*"; PASS=$((PASS+1)); }
 bad()  { printf '  \033[31mFAIL\033[0m  %s\n' "$*"; FAIL=$((FAIL+1)); }
 head_() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
+# Resolve a symlink chain INSIDE the mounted image.
+#
+# Absolute symlinks in an image point at the host when followed from outside:
+# /usr/bin/wine -> /etc/alternatives/wine resolves to the HOST's
+# /etc/alternatives, which does not exist, so `test -x` reports it missing and
+# `readlink -f` walks out of the image entirely. Every absolute hop is
+# re-rooted at $R instead.
+#
+# This bit twice before being written down -- once on default.plymouth, once
+# on wine -- so any new check touching a symlinked binary should use it.
+resolve_in_root() {
+  local link="$1" target hops=0
+  while [ -L "$link" ] && [ "$hops" -lt 10 ]; do
+    target="$(readlink "$link")"
+    case "$target" in
+      /*) link="$R$target" ;;
+      *)  link="$(dirname "$link")/$target" ;;
+    esac
+    hops=$((hops+1))
+  done
+  printf '%s' "$link"
+}
+
+# check_in_root <description> <path-inside-image>  -- exists and is executable
+# after resolving symlinks within the image.
+check_in_root() {
+  local desc="$1" path="$R$2"
+  local resolved
+  resolved="$(resolve_in_root "$path")"
+  if [ -x "$resolved" ]; then ok "$desc"; else bad "$desc"; fi
+}
+
 # check <description> <command...>
 check() {
   local desc="$1"; shift
@@ -348,8 +380,18 @@ fi
 ###############################################################################
 head_ "6d. Windows apps and terminal installs"
 ###############################################################################
-check "wine present" test -x "$R/usr/bin/wine"
-check "wine64 loader present" sh -c "ls '$R'/usr/lib/wine/*/wine64* >/dev/null 2>&1 || test -x '$R/usr/bin/wine64'"
+# /usr/bin/wine is a symlink to /etc/alternatives/wine, so this has to resolve
+# inside the image. The loaders themselves live in /usr/lib/wine and are real
+# files.
+check_in_root "wine present" "/usr/bin/wine"
+check "wine 64-bit loader present" test -x "$R/usr/lib/wine/wine64"
+check "wine 32-bit loader present" test -x "$R/usr/lib/wine/wine"
+# Belt and braces: dpkg's own view, which no symlink can confuse.
+if awk '/^Package: wine$/{f=1} f&&/^Status: /{print; exit}' "$R/var/lib/dpkg/status" 2>/dev/null | grep -q "install ok installed"; then
+  ok "dpkg reports wine installed"
+else
+  bad "dpkg does not report wine as installed"
+fi
 check "winetricks present" test -x "$R/usr/bin/winetricks"
 check "Windows app launcher installed" test -x "$R/usr/local/bin/solvionyx-run-windows-app"
 check "Windows app handler registered" test -f "$R/usr/share/applications/solvionyx-windows-app.desktop"
@@ -404,23 +446,6 @@ head_ "8. Boot splash"
 ###############################################################################
 check "Solvionyx Plymouth theme installed" test -f "$R/usr/share/plymouth/themes/solvionyx/solvionyx.plymouth"
 check "Plymouth theme carries a logo" test -f "$R/usr/share/plymouth/themes/solvionyx/logo.png"
-# default.plymouth is an absolute symlink into /etc/alternatives. Resolved
-# from outside the image it points at the HOST's /etc/alternatives, which does
-# not exist -- so `-e` says "missing" and `readlink -f` follows it out of the
-# image entirely. Walk the chain manually, re-rooting each absolute hop at $R.
-resolve_in_root() {
-  local link="$1" target hops=0
-  while [ -L "$link" ] && [ "$hops" -lt 10 ]; do
-    target="$(readlink "$link")"
-    case "$target" in
-      /*) link="$R$target" ;;
-      *)  link="$(dirname "$link")/$target" ;;
-    esac
-    hops=$((hops+1))
-  done
-  printf '%s' "$link"
-}
-
 PLY_LINK="$R/usr/share/plymouth/themes/default.plymouth"
 if [ -L "$PLY_LINK" ] || [ -e "$PLY_LINK" ]; then
   PLY_TARGET="$(resolve_in_root "$PLY_LINK")"
