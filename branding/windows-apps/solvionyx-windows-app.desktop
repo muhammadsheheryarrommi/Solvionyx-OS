@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Windows Program
+Comment=Open a Windows program with Wine
+Exec=/usr/local/bin/solvionyx-run-windows-app %f
+Icon=wine
+Terminal=false
+NoDisplay=true
+MimeType=application/x-ms-dos-executable;application/x-msi;application/x-ms-shortcut;application/vnd.microsoft.portable-executable;
+Categories=System;

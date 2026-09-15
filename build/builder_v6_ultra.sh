@@ -540,6 +540,7 @@ while [ \$ATTEMPT -lt \$RETRIES ]; do
     fwupd \
     packagekit gdebi-core flatpak gnome-software-plugin-flatpak \
     python3-secretstorage qrencode \
+    zenity \
     python3-venv python3-pip python3-pyaudio alsa-utils \
     mesa-vulkan-drivers mesa-utils \
     firmware-linux firmware-linux-nonfree firmware-iwlwifi \
@@ -1684,15 +1685,76 @@ sudo chroot "$CHROOT_DIR" systemctl --global enable solvy-voice-agent.service 2>
 log "✓ Solvy voice agent service enabled"
 
 ###############################################################################
+# WINDOWS APPLICATION SUPPORT (Wine)
+###############################################################################
+# Lets Solvionyx OS run Windows .exe and .msi software.
+#
+# i386 is enabled here rather than only under GAMING=1: a very large share of
+# Windows software is still 32-bit, and wine64 alone silently refuses those
+# with "unsupported 32-bit binary" -- which reads as "Wine is broken" to
+# somebody who just wanted their app to open. wine32:i386 is what makes them
+# work, and it is what `wine` the metapackage recommends.
+#
+# wine-binfmt registers the PE format with the kernel's binfmt_misc, so an
+# .exe is executable directly rather than needing `wine foo.exe` typed at it.
+# That is what makes double-clicking one in Files behave the way a user
+# expects.
+log "Enabling Windows application support (Wine)"
+
+if ! sudo chroot "$CHROOT_DIR" dpkg --print-foreign-architectures | grep -q i386; then
+  sudo chroot "$CHROOT_DIR" dpkg --add-architecture i386
+  sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get update" \
+    || fail "apt-get update failed after enabling i386 for Wine"
+fi
+
+# contrib is already enabled in sources.list (winetricks lives there).
+sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  wine wine64 wine32 wine-binfmt winetricks \
+  2>&1" || fail "Wine install failed"
+
+# A Windows binary is still a binary. Registering it with binfmt_misc means a
+# double-click runs it, so the launcher below asks first rather than silently
+# executing something out of a download folder.
+sudo install -d "$CHROOT_DIR/usr/local/bin"
+copy_unix_file "$REPO_ROOT/installer-scripts/solvionyx-run-windows-app" \
+  "$CHROOT_DIR/usr/local/bin/solvionyx-run-windows-app" 755
+
+sudo install -d "$CHROOT_DIR/usr/share/applications"
+copy_unix_file "$REPO_ROOT/branding/windows-apps/solvionyx-windows-app.desktop" \
+  "$CHROOT_DIR/usr/share/applications/solvionyx-windows-app.desktop" 644
+
+chroot_sh <<'EOF'
+set -e
+# Make the handler the default for Windows executables and installers, so
+# opening one from Files or the browser goes through it.
+for mime in application/x-ms-dos-executable application/x-msi \
+            application/x-ms-shortcut application/vnd.microsoft.portable-executable; do
+  xdg-mime default solvionyx-windows-app.desktop "$mime" 2>/dev/null || true
+done
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+
+# Confirm the pieces are actually there rather than trusting apt's exit code.
+command -v wine >/dev/null || { echo "[BUILD] FATAL: wine is not on PATH"; exit 1; }
+[ -x /usr/local/bin/solvionyx-run-windows-app ]   || { echo "[BUILD] FATAL: Windows app launcher missing"; exit 1; }
+echo "[BUILD] Wine $(wine --version 2>/dev/null || echo '?') ready"
+EOF
+
+log "✓ Windows application support installed"
+
+###############################################################################
 # GAMING EDITION (Milestone 6) -- gated behind GAMING=1, base ISO unaffected
 ###############################################################################
 if [ "$GAMING" = "1" ]; then
   log "Gaming Edition: enabling i386 and installing gaming packages"
 
-  # Steam requires i386 -- checked, this was genuinely missing before.
-  sudo chroot "$CHROOT_DIR" dpkg --add-architecture i386
-  sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get update" \
-    || fail "apt-get update failed after enabling i386"
+  # Steam requires i386. The Wine section above already enables it for every
+  # edition, so this is now just a safety net for a build that somehow skipped
+  # that -- adding an architecture twice is harmless.
+  if ! sudo chroot "$CHROOT_DIR" dpkg --print-foreign-architectures | grep -q i386; then
+    sudo chroot "$CHROOT_DIR" dpkg --add-architecture i386
+    sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get update" \
+      || fail "apt-get update failed after enabling i386"
+  fi
 
   # main contrib non-free non-free-firmware are already all enabled in
   # sources.list (set earlier in this script) -- steam-installer (contrib)

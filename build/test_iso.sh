@@ -346,6 +346,33 @@ else
 fi
 
 ###############################################################################
+head_ "6d. Windows apps and terminal installs"
+###############################################################################
+check "wine present" test -x "$R/usr/bin/wine"
+check "wine64 loader present" sh -c "ls '$R'/usr/lib/wine/*/wine64* >/dev/null 2>&1 || test -x '$R/usr/bin/wine64'"
+check "winetricks present" test -x "$R/usr/bin/winetricks"
+check "Windows app launcher installed" test -x "$R/usr/local/bin/solvionyx-run-windows-app"
+check "Windows app handler registered" test -f "$R/usr/share/applications/solvionyx-windows-app.desktop"
+check "zenity present for the confirm dialog" test -x "$R/usr/bin/zenity"
+# 32-bit Windows software is still very common; wine64 alone refuses it with
+# "unsupported 32-bit binary", which reads as "Wine is broken".
+if grep -qr "i386" "$R/var/lib/dpkg/arch" 2>/dev/null; then
+  ok "i386 architecture enabled (32-bit Windows apps can run)"
+else
+  bad "i386 not enabled — 32-bit Windows programs will refuse to start"
+fi
+# Installing from the terminal is the baseline every other install path
+# depends on.
+for b in apt apt-get dpkg gdebi flatpak pkcon; do
+  check "terminal install tool: $b" sh -c "test -x '$R/usr/bin/$b' || test -x '$R/usr/sbin/$b'"
+done
+if grep -q "bookworm main contrib" "$R/etc/apt/sources.list" 2>/dev/null; then
+  ok "apt sources include main and contrib"
+else
+  bad "apt sources.list is missing expected components"
+fi
+
+###############################################################################
 head_ "7. Shell stylesheets parse (St's own engine)"
 ###############################################################################
 # St logs a warning and half-applies a broken stylesheet rather than failing,

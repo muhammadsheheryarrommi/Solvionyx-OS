@@ -1,0 +1,79 @@
+#!/bin/bash
+# Open a Windows program on Solvionyx OS.
+#
+# Registered as the handler for .exe / .msi so double-clicking one in Files or
+# after a download does something sensible, rather than either nothing at all
+# or silently executing it.
+#
+# It asks first. wine-binfmt registers the PE format with the kernel, which
+# makes a Windows binary directly executable -- convenient, and exactly why a
+# confirmation belongs here. A .exe arriving from a browser is the single most
+# common way a desktop gets compromised, and "I double-clicked it and it just
+# ran" is how that happens. One dialog naming the file is the whole defence,
+# and it costs the user a click.
+#
+# Per-application prefixes: each program gets its own WINEPREFIX under
+# ~/.local/share/solvionyx/wine/<name>. One shared prefix means every
+# installer's DLL overrides and registry edits land on top of each other, and
+# one broken install takes the rest with it.
+
+set -uo pipefail
+
+TARGET="${1:-}"
+APPDIR="${XDG_DATA_HOME:-$HOME/.local/share}/solvionyx/wine"
+
+notify() {
+    command -v notify-send >/dev/null 2>&1 && \
+        notify-send -a "Solvionyx OS" "$1" "${2:-}" 2>/dev/null || true
+}
+
+die() {
+    printf '%b\n' "$1" >&2
+    if command -v zenity >/dev/null 2>&1; then
+        zenity --error --title="Solvionyx OS" --text="$1" --width=380 2>/dev/null || true
+    else
+        notify "Could not open the program" "$1"
+    fi
+    exit 1
+}
+
+[ -n "$TARGET" ] || die "No program was given to open."
+[ -f "$TARGET" ] || die "That file no longer exists:\n$TARGET"
+command -v wine >/dev/null 2>&1 || die "Wine is not installed on this system."
+
+NAME="$(basename "$TARGET")"
+STEM="$(printf '%s' "${NAME%.*}" | tr -c 'A-Za-z0-9._-' '_')"
+[ -n "$STEM" ] || STEM="app"
+
+# --- confirm -----------------------------------------------------------------
+# Skipped only when the caller explicitly says so, which is how the Store or a
+# scripted install would call this.
+if [ "${SOLVIONYX_WINE_NOCONFIRM:-0}" != "1" ] && command -v zenity >/dev/null 2>&1; then
+    zenity --question \
+        --title="Open a Windows program?" \
+        --width=440 \
+        --ok-label="Open" --cancel-label="Cancel" \
+        --text="<b>${NAME}</b>\n\nThis is a Windows program. Solvionyx OS will run it with Wine.\n\nOnly open Windows programs from sources you trust." \
+        2>/dev/null || exit 0
+fi
+
+# --- run ---------------------------------------------------------------------
+export WINEPREFIX="$APPDIR/$STEM"
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"   # no Mono/Gecko nag
+mkdir -p "$WINEPREFIX" || die "Could not create a Wine folder for this program."
+
+# First run in a new prefix builds it, which takes a while with no visible sign
+# that anything is happening.
+if [ ! -d "$WINEPREFIX/drive_c" ]; then
+    notify "Setting up ${NAME}" "Preparing a Windows environment. This only happens once."
+    wineboot --init >/dev/null 2>&1 || true
+fi
+
+# tr rather than ${NAME,,}: that expansion is bash 4+, and this script should
+# not quietly depend on the shell version it happens to be tested under.
+case "$(printf '%s' "$NAME" | tr 'A-Z' 'a-z')" in
+    *.msi)
+        exec wine msiexec /i "$TARGET" ;;
+    *)
+        exec wine "$TARGET" ;;
+esac
