@@ -620,37 +620,42 @@ echo "[BUILD] ✓ initramfs updates re-enabled"
 # packages when a strictly newer one is installed, it never removes the one
 # the metapackage points at, and it aborts the build rather than leaving a
 # machine with no kernel at all.
-NEWEST_KERNEL="$(ls -1 /lib/modules 2>/dev/null | sort -V | tail -n1)"
-if [ -z "$NEWEST_KERNEL" ]; then
+# NOTE: this lives inside an UNQUOTED heredoc (<<EOFSCRIPT), so every \$ that
+# must survive into the chroot script has to be escaped -- an unescaped one is
+# expanded by the OUTER shell, where it is unset, and `set -u` turns that into
+# "unbound variable" before the script is even written. The surrounding code
+# escapes for the same reason.
+NEWEST_KERNEL="\$(ls -1 /lib/modules 2>/dev/null | sort -V | tail -n1)"
+if [ -z "\$NEWEST_KERNEL" ]; then
   echo "[BUILD] FATAL: no kernel module trees under /lib/modules"
   exit 1
 fi
-echo "[BUILD] newest kernel is $NEWEST_KERNEL"
+echo "[BUILD] newest kernel is \$NEWEST_KERNEL"
 
-for _old in $(ls -1 /lib/modules 2>/dev/null | sort -V); do
-  [ "$_old" = "$NEWEST_KERNEL" ] && continue
-  _pkg="linux-image-$_old"
-  if dpkg-query -W -f='${Status}' "$_pkg" 2>/dev/null | grep -q "install ok installed"; then
-    echo "[BUILD] removing superseded kernel $_pkg"
-    DEBIAN_FRONTEND=noninteractive apt-get purge -y "$_pkg" >/dev/null 2>&1 \
-      || echo "[BUILD] WARNING: could not purge $_pkg; leaving it in place"
+for _old in \$(ls -1 /lib/modules 2>/dev/null | sort -V); do
+  [ "\$_old" = "\$NEWEST_KERNEL" ] && continue
+  _pkg="linux-image-\$_old"
+  if dpkg-query -W -f='\${Status}' "\$_pkg" 2>/dev/null | grep -q "install ok installed"; then
+    echo "[BUILD] removing superseded kernel \$_pkg"
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y "\$_pkg" >/dev/null 2>&1 \\
+      || echo "[BUILD] WARNING: could not purge \$_pkg; leaving it in place"
   fi
   # A module tree with no owning package is dead weight either way.
-  if [ -d "/lib/modules/$_old" ] && \
-     ! dpkg-query -W -f='${Status}' "linux-image-$_old" 2>/dev/null | grep -q "install ok installed"; then
-    rm -rf "/lib/modules/$_old"
-    rm -f "/boot/vmlinuz-$_old" "/boot/initrd.img-$_old" \
-          "/boot/System.map-$_old" "/boot/config-$_old"
+  if [ -d "/lib/modules/\$_old" ] && \\
+     ! dpkg-query -W -f='\${Status}' "linux-image-\$_old" 2>/dev/null | grep -q "install ok installed"; then
+    rm -rf "/lib/modules/\$_old"
+    rm -f "/boot/vmlinuz-\$_old" "/boot/initrd.img-\$_old" \\
+          "/boot/System.map-\$_old" "/boot/config-\$_old"
   fi
 done
 
 # Whatever happened above, a bootable kernel has to remain.
-if [ ! -d "/lib/modules/$NEWEST_KERNEL" ] || [ ! -e "/boot/vmlinuz-$NEWEST_KERNEL" ]; then
-  echo "[BUILD] FATAL: kernel $NEWEST_KERNEL did not survive the cleanup"
+if [ ! -d "/lib/modules/\$NEWEST_KERNEL" ] || [ ! -e "/boot/vmlinuz-\$NEWEST_KERNEL" ]; then
+  echo "[BUILD] FATAL: kernel \$NEWEST_KERNEL did not survive the cleanup"
   ls -la /boot /lib/modules 2>&1 | sed 's/^/[BUILD]        /'
   exit 1
 fi
-echo "[BUILD] ✓ single kernel retained: $NEWEST_KERNEL"
+echo "[BUILD] ✓ single kernel retained: \$NEWEST_KERNEL"
 
 # Resolve the REAL initramfs-tools binary. live-tools diverts
 # /usr/sbin/update-initramfs to its own wrapper; call the genuine one directly
