@@ -209,12 +209,19 @@ head_ "4b. Locale"
 # No generated locale meant gnome-terminal-server refused to start and the
 # terminal window closed the instant it opened, with nothing logged anywhere
 # the user would see. It also left everything falling back to C.
-if [ -d "$R/usr/lib/locale/en_US.utf8" ] || \
-   ls "$R"/usr/lib/locale/*/LC_CTYPE >/dev/null 2>&1; then
-  ok "a UTF-8 locale is generated"
+# Ask localedef what the archive actually holds. The obvious check --
+# "does /usr/lib/locale contain something" -- passes on a stock image,
+# because C.utf8 is always there and it is not enough for VTE. locale-gen
+# compiles into locale-archive rather than per-locale directories on Debian,
+# so the directory listing tells you very little either way.
+LOCALES="$(localedef --list-archive --prefix="$R" 2>/dev/null)"
+if printf '%s' "$LOCALES" | grep -qi "^en_US.utf8$"; then
+  ok "en_US.UTF-8 is in the locale archive"
+elif printf '%s' "$LOCALES" | grep -qiv "^C" | grep -qi "utf8"; then
+  ok "a non-C UTF-8 locale is in the archive"
 else
-  bad "NO locale generated — gnome-terminal will open and close instantly"
-  ls "$R/usr/lib/locale" 2>/dev/null | sed 's/^/      /'
+  bad "only C/POSIX locales present — gnome-terminal will open and close instantly"
+  printf '%s\n' "${LOCALES:-(archive unreadable)}" | sed 's/^/      /'
 fi
 if grep -q "^LANG=" "$R/etc/default/locale" 2>/dev/null; then
   ok "default locale is set ($(grep '^LANG=' "$R/etc/default/locale"))"
