@@ -754,7 +754,17 @@ _initrd_check=\$(ls -1 /boot/initrd.img-* 2>/dev/null | head -1)
 if [ -n "\$_initrd_check" ]; then
   echo "[BUILD] Verifying live-boot hooks in \$_initrd_check..."
   unmkinitramfs "\$_initrd_check" /tmp/initrd-check || true
-  if [ -d /tmp/initrd-check/main/scripts/live ] || [ -d /tmp/initrd-check/scripts/live ]; then
+  # -e, not -d. In live-boot, scripts/live is the boot SCRIPT -- a ~1.2 KB
+  # file that sources /bin/live-boot -- not a directory. Testing -d reported
+  # "live-boot hooks NOT found" on every build that ever ran this check, while
+  # the hooks were sitting right there. A false alarm in a build log is worse
+  # than no check: it trains you to ignore the warnings that matter.
+  #
+  # /bin/live-boot is checked too, since that is what the script sources and
+  # its absence would be the real failure.
+  if { [ -e /tmp/initrd-check/main/scripts/live ] || [ -e /tmp/initrd-check/scripts/live ]; } \
+     && { [ -e /tmp/initrd-check/main/bin/live-boot ] || [ -e /tmp/initrd-check/bin/live-boot ] \
+          || [ -e /tmp/initrd-check/main/usr/bin/live-boot ]; }; then
     echo "[BUILD] ✓ live-boot hooks confirmed in initramfs"
   else
     echo "[BUILD] ✗ WARNING: live-boot hooks NOT found in initramfs"
