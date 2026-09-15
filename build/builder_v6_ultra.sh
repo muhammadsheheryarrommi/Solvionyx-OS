@@ -1401,8 +1401,8 @@ autohide=false
 intellihide=false
 require-pressure-to-show=false
 
-# ~40px icon box within the pill (AURORA-DESIGN.md Sec 5).
-dash-max-icon-size=40
+# 48px per the Dock concept's own "Icon Size ... 48 px" setting, up from 40.
+dash-max-icon-size=48
 icon-size-fixed=true
 
 # Glass: Aurora surface-raised at reduced opacity.
@@ -1427,9 +1427,15 @@ force-straight-corner=false
 custom-theme-customize-running-dots=true
 custom-theme-running-dots-color='#2F8FE0'
 
-show-apps-at-top=false
+# Layout per design/AURORA-DESIGN.md Sec 5 and the Dock concept:
+#   [ launcher ] | apps with running dots | [ trash ]
+# show-apps-at-top puts the application launcher at the START of a bottom
+# dock, which is where the concept shows it. Trash is at the far end. Mounts
+# stay off -- the concept has no removable-media slot and they would push the
+# trash around as drives come and go.
+show-apps-at-top=true
 show-show-apps-button=true
-show-trash=false
+show-trash=true
 show-mounts=false
 running-indicator-style='DOTS'
 click-action='minimize-or-previews'

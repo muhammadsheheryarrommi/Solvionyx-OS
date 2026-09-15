@@ -370,3 +370,128 @@
     font-weight: 600;
     color: #12202B;
 }
+
+/* ── three-column layout (the Dashboard concept) ───────────────────────── */
+
+.solvionyx-sheet-subtitle {
+    font-size: 12px;
+    color: #4A5C68;
+}
+
+.solvionyx-greeting {
+    font-size: 15px;
+    font-weight: 600;
+    color: #12202B;
+    text-align: right;
+}
+
+.solvionyx-greeting-sub {
+    font-size: 11px;
+    color: #4A5C68;
+    text-align: right;
+}
+
+.solvionyx-scroll {
+    max-height: 640px;
+}
+
+.solvionyx-columns {
+    spacing: 16px;
+}
+
+.solvionyx-column {
+    spacing: 16px;
+}
+
+.solvionyx-column-left  { min-width: 280px; }
+.solvionyx-column-mid   { min-width: 300px; }
+.solvionyx-column-right { min-width: 300px; }
+
+.solvionyx-sheet-footer {
+    padding-top: 14px;
+}
+
+.solvionyx-footer-line {
+    font-size: 9px;
+    color: rgba(74, 92, 104, 0.75);
+    text-align: center;
+}
+
+/* ── system card ───────────────────────────────────────────────────────── */
+
+.solvionyx-sys-row {
+    spacing: 8px;
+    padding-top: 6px;
+}
+
+.solvionyx-sys-name {
+    font-size: 13px;
+    color: #12202B;
+}
+
+.solvionyx-sys-value {
+    font-size: 12px;
+    font-weight: 600;
+    color: #4A5C68;
+}
+
+/* Each meter gets its own colour so the four are distinguishable at a glance
+ * rather than four identical blue bars. */
+.solvionyx-fill-cpu     { background-color: #2F8FE0; }
+.solvionyx-fill-memory  { background-color: #7505E5; }
+.solvionyx-fill-storage { background-color: #75CEEC; }
+.solvionyx-fill-battery { background-color: #3FC97A; }
+
+.solvionyx-health {
+    font-size: 12px;
+    color: #3FC97A;
+    padding-top: 10px;
+}
+
+.solvionyx-health-warn {
+    color: #E0503A;
+}
+
+/* ── quick toggles ─────────────────────────────────────────────────────── */
+
+.solvionyx-toggle-grid {
+    spacing: 10px;
+    padding-top: 4px;
+}
+
+.solvionyx-toggle {
+    border-radius: 14px;
+    background-color: rgba(18, 32, 43, 0.06);
+    padding: 12px;
+    min-width: 116px;
+    color: #12202B;
+}
+
+.solvionyx-toggle:hover,
+.solvionyx-toggle:focus {
+    background-color: rgba(47, 143, 224, 0.18);
+}
+
+.solvionyx-toggle-on {
+    background-color: rgba(47, 143, 224, 0.28);
+}
+
+.solvionyx-toggle-inner {
+    spacing: 4px;
+}
+
+.solvionyx-toggle-icon {
+    icon-size: 20px;
+    color: #2F8FE0;
+}
+
+.solvionyx-toggle-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: #12202B;
+}
+
+.solvionyx-toggle-state {
+    font-size: 11px;
+    color: #4A5C68;
+}

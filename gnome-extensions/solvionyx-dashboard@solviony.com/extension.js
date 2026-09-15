@@ -48,6 +48,14 @@ function wrapped(label) {
     return label;
 }
 
+/** Time-aware greeting for the sheet header. */
+function _greeting() {
+    const hour = GLib.DateTime.new_now_local().get_hour();
+    if (hour < 12) return 'Good morning!';
+    if (hour < 18) return 'Good afternoon!';
+    return 'Good evening!';
+}
+
 const _decoder = new TextDecoder('utf-8');
 
 function _readFile(path) {
@@ -844,6 +852,265 @@ class SolvionyxWeatherCard extends Card {
     }
 });
 
+// ── system (the concept's left column) ───────────────────────────────────────
+
+var SystemCard = GObject.registerClass(
+class SolvionyxSystemCard extends Card {
+    /* CPU, memory, storage and battery in one place, with a plain-language
+     * verdict underneath.
+     *
+     * Storage is read with GLib's own filesystem query rather than by shelling
+     * out to df -- one fewer process per refresh, and no output parsing to get
+     * wrong. Battery reuses the same UPower display device the Battery card
+     * uses, and is simply omitted on a machine without one instead of showing
+     * a meaningless 0%.
+     */
+    _init() {
+        super._init('System');
+        this._prev = null;
+        this._rows = {};
+
+        this._rows.cpu = this._meter('CPU', 'cpu');
+        this._rows.memory = this._meter('Memory', 'memory');
+        this._rows.storage = this._meter('Storage', 'storage');
+
+        this._battery = null;
+        try {
+            const UPower = imports.gi.UPowerGlib;
+            const client = UPower.Client.new_full(null);
+            const device = client.get_display_device();
+            if (device && device.kind !== UPower.DeviceKind.UNKNOWN) {
+                this._battery = device;
+                this._rows.battery = this._meter('Battery', 'battery');
+            }
+        } catch (e) {
+            // No battery, or no UPower. Either way the row is simply absent.
+        }
+
+        this._health = wrapped(new St.Label({
+            text: 'Checking…',
+            style_class: 'solvionyx-health',
+        }));
+        this.body.add_child(this._health);
+
+        this._tick();
+        this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
+            this._tick();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _meter(name, key) {
+        const row = new St.BoxLayout({ style_class: 'solvionyx-sys-row' });
+        row.add_child(new St.Label({
+            text: name,
+            style_class: 'solvionyx-sys-name',
+            x_expand: true,
+        }));
+        const value = new St.Label({ text: '--', style_class: 'solvionyx-sys-value' });
+        row.add_child(value);
+        this.body.add_child(row);
+
+        const bar = new St.Widget({ style_class: 'solvionyx-meter', x_expand: true });
+        const fill = new St.Widget({ style_class: `solvionyx-meter-fill solvionyx-fill-${key}` });
+        bar.add_child(fill);
+        this.body.add_child(bar);
+        return { value, fill };
+    }
+
+    _set(row, pct, text) {
+        if (!row) return;
+        const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+        row.value.text = text;
+        row.fill.style = `width: ${clamped}%;`;
+        return clamped;
+    }
+
+    _tick() {
+        const pressure = [];
+
+        const stat = _readFile('/proc/stat');
+        if (stat) {
+            const line = stat.split('\n')[0].trim().split(/\s+/).slice(1).map(Number);
+            if (line.length >= 4 && line.every(n => !isNaN(n))) {
+                const idle = line[3] + (line[4] || 0);
+                const total = line.reduce((a, b) => a + b, 0);
+                if (this._prev) {
+                    const dt = total - this._prev.total;
+                    const di = idle - this._prev.idle;
+                    if (dt > 0) {
+                        const pct = (1 - di / dt) * 100;
+                        pressure.push(this._set(this._rows.cpu, pct, `${Math.round(pct)}%`));
+                    }
+                }
+                this._prev = { idle, total };
+            }
+        }
+
+        const mem = _readFile('/proc/meminfo');
+        if (mem) {
+            const get = k => {
+                const m = mem.match(new RegExp(`^${k}:\\s+(\\d+)`, 'm'));
+                return m ? parseInt(m[1], 10) : null;
+            };
+            const total = get('MemTotal'), avail = get('MemAvailable');
+            if (total && avail !== null) {
+                const pct = (1 - avail / total) * 100;
+                pressure.push(this._set(this._rows.memory, pct,
+                    `${((total - avail) / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} GB`));
+            }
+        }
+
+        try {
+            const info = Gio.File.new_for_path('/').query_filesystem_info(
+                'filesystem::size,filesystem::free', null);
+            const size = info.get_attribute_uint64('filesystem::size');
+            const free = info.get_attribute_uint64('filesystem::free');
+            if (size > 0) {
+                const gb = n => (n / 1073741824).toFixed(0);
+                const pct = (1 - free / size) * 100;
+                pressure.push(this._set(this._rows.storage, pct,
+                    `${gb(size - free)} / ${gb(size)} GB`));
+            }
+        } catch (e) {}
+
+        if (this._battery) {
+            try {
+                const pct = this._battery.percentage;
+                // Battery is the one meter where a FULL bar is good news, so
+                // it is deliberately left out of the pressure verdict below.
+                this._set(this._rows.battery, pct, `${Math.round(pct)}%`);
+            } catch (e) {}
+        }
+
+        const worst = pressure.length ? Math.max(...pressure) : 0;
+        if (worst >= 90) {
+            this._health.text = 'Running low on resources.';
+            this._health.style_class = 'solvionyx-health solvionyx-health-warn';
+        } else {
+            this._health.text = 'System is healthy. All systems running smoothly.';
+            this._health.style_class = 'solvionyx-health';
+        }
+    }
+
+    destroy() {
+        if (this._timer) { GLib.source_remove(this._timer); this._timer = 0; }
+        super.destroy();
+    }
+});
+
+// ── quick toggles (the concept's Wi-Fi / Bluetooth / Dark / Night Light row) ──
+
+var TogglesCard = GObject.registerClass(
+class SolvionyxTogglesCard extends Card {
+    /* Four switches that drive the REAL settings, not a mock.
+     *
+     * Dark Mode and Night Light are plain GSettings keys. Wi-Fi and Bluetooth
+     * are not -- they belong to NetworkManager and bluez over D-Bus - so those
+     * two report state and hand off to the relevant Settings panel rather than
+     * pretending to flip a radio this card does not own.
+     */
+    _init() {
+        super._init('Quick Settings');
+        const grid = new St.Widget({
+            layout_manager: new Clutter.GridLayout(),
+            style_class: 'solvionyx-toggle-grid',
+        });
+        const layout = grid.layout_manager;
+
+        const tiles = [
+            ['Wi-Fi', 'network-wireless-symbolic', () => this._openPanel('wifi'), null],
+            ['Bluetooth', 'bluetooth-symbolic', () => this._openPanel('bluetooth'), null],
+            ['Dark Mode', 'weather-clear-night-symbolic', null, {
+                schema: 'org.gnome.desktop.interface',
+                key: 'color-scheme',
+                get: v => v === 'prefer-dark',
+                set: on => on ? 'prefer-dark' : 'default',
+                type: 'string',
+            }],
+            ['Night Light', 'night-light-symbolic', null, {
+                schema: 'org.gnome.settings-daemon.plugins.color',
+                key: 'night-light-enabled',
+                type: 'boolean',
+            }],
+        ];
+
+        this._settings = [];
+        tiles.forEach(([label, icon, onClick, binding], i) => {
+            const tile = this._tile(label, icon, onClick, binding);
+            layout.attach(tile, i % 2, Math.floor(i / 2), 1, 1);
+        });
+        this.body.add_child(grid);
+    }
+
+    _tile(label, iconName, onClick, binding) {
+        const button = new St.Button({
+            style_class: 'solvionyx-toggle',
+            can_focus: true,
+            accessible_name: label,
+        });
+        const box = new St.BoxLayout({ vertical: true, style_class: 'solvionyx-toggle-inner' });
+        box.add_child(new St.Icon({
+            icon_name: iconName,
+            icon_size: 20,
+            style_class: 'solvionyx-toggle-icon',
+        }));
+        box.add_child(new St.Label({ text: label, style_class: 'solvionyx-toggle-label' }));
+        const state = new St.Label({ text: '', style_class: 'solvionyx-toggle-state' });
+        box.add_child(state);
+        button.set_child(box);
+
+        if (binding) {
+            let settings = null;
+            try {
+                settings = new Gio.Settings({ schema_id: binding.schema });
+            } catch (e) {
+                state.text = 'Unavailable';
+                return button;
+            }
+            const read = () => binding.type === 'boolean'
+                ? settings.get_boolean(binding.key)
+                : binding.get(settings.get_string(binding.key));
+            const sync = () => {
+                const on = read();
+                state.text = on ? 'On' : 'Off';
+                button.remove_style_class_name('solvionyx-toggle-on');
+                if (on) button.add_style_class_name('solvionyx-toggle-on');
+            };
+            button.connect('clicked', () => {
+                const next = !read();
+                if (binding.type === 'boolean')
+                    settings.set_boolean(binding.key, next);
+                else
+                    settings.set_string(binding.key, binding.set(next));
+            });
+            const id = settings.connect(`changed::${binding.key}`, sync);
+            this._settings.push([settings, id]);
+            sync();
+        } else {
+            state.text = 'Settings';
+            button.connect('clicked', () => { onClick(); closeDashboard(); });
+        }
+        return button;
+    }
+
+    _openPanel(panel) {
+        try {
+            GLib.spawn_command_line_async(`gnome-control-center ${panel}`);
+        } catch (e) {
+            logError(e, `[solvionyx-dashboard] opening ${panel}`);
+        }
+    }
+
+    destroy() {
+        for (const [settings, id] of this._settings || []) {
+            try { settings.disconnect(id); } catch (e) {}
+        }
+        this._settings = [];
+        super.destroy();
+    }
+});
+
 // ── the dashboard sheet ──────────────────────────────────────────────────────
 
 var Dashboard = GObject.registerClass(
@@ -853,16 +1120,46 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
 
         const sheet = new St.BoxLayout({ style_class: 'solvionyx-sheet', vertical: true });
 
+        // Header: title and subtitle on the left, a time-aware greeting on the
+        // right, per the concept.
         const head = new St.BoxLayout({ style_class: 'solvionyx-sheet-header' });
-        head.add_child(new St.Label({ text: 'Dashboard', style_class: 'solvionyx-sheet-title' }));
+        const titleBox = new St.BoxLayout({ vertical: true, x_expand: true });
+        titleBox.add_child(new St.Label({
+            text: 'Dashboard',
+            style_class: 'solvionyx-sheet-title',
+        }));
+        titleBox.add_child(new St.Label({
+            text: 'Your system at a glance',
+            style_class: 'solvionyx-sheet-subtitle',
+        }));
+        head.add_child(titleBox);
+
+        const greetBox = new St.BoxLayout({ vertical: true, x_align: Clutter.ActorAlign.END });
+        greetBox.add_child(new St.Label({
+            text: _greeting(),
+            style_class: 'solvionyx-greeting',
+        }));
+        greetBox.add_child(new St.Label({
+            text: 'A brighter tomorrow starts here.',
+            style_class: 'solvionyx-greeting-sub',
+        }));
+        head.add_child(greetBox);
         sheet.add_child(head);
 
-        // Three rows of cards, 16px gaps per AURORA-DESIGN.md Sec 3.
+        // THREE COLUMNS, not stacked rows. The concept groups by topic --
+        // system state on the left, apps in the middle, everything ambient on
+        // the right -- which reads far better than nine equal tiles in a grid.
         this._cards = [];
-        const row1 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
-        const row2 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
-        const row3 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
-        const row4 = new St.BoxLayout({ style_class: 'solvionyx-row-group' });
+        const columns = new St.BoxLayout({ style_class: 'solvionyx-columns' });
+        const colLeft = new St.BoxLayout({
+            vertical: true, style_class: 'solvionyx-column solvionyx-column-left',
+        });
+        const colMid = new St.BoxLayout({
+            vertical: true, style_class: 'solvionyx-column solvionyx-column-mid',
+        });
+        const colRight = new St.BoxLayout({
+            vertical: true, style_class: 'solvionyx-column solvionyx-column-right',
+        });
 
         // One broken widget must not take the dashboard down -- but it must not
         // vanish either. The first version only called logError() here, so when
@@ -896,21 +1193,49 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
             }
         };
 
-        add(row1, ClockCard, 'Clock');
-        add(row1, VolumeCard, 'Volume');
-        add(row1, PerformanceCard, 'Performance');
-        add(row2, AppsCard, 'Apps');
-        add(row2, MediaCard, 'Media');
-        add(row2, BatteryCard, 'Battery');
-        add(row3, CalendarCard, 'Calendar');
-        add(row3, TasksCard, 'Tasks');
-        add(row3, FocusCard, 'Focus');
-        add(row4, WeatherCard, 'Weather');
+        add(colLeft, SystemCard, 'System');
+        add(colLeft, ClockCard, 'Clock');
+        add(colLeft, CalendarCard, 'Calendar');
 
-        sheet.add_child(row1);
-        sheet.add_child(row2);
-        sheet.add_child(row3);
-        sheet.add_child(row4);
+        add(colMid, AppsCard, 'Apps');
+        add(colMid, TasksCard, 'Tasks');
+        add(colMid, MediaCard, 'Media');
+
+        add(colRight, WeatherCard, 'Weather');
+        add(colRight, PerformanceCard, 'Performance');
+        add(colRight, TogglesCard, 'Quick Settings');
+        add(colRight, VolumeCard, 'Volume');
+        add(colRight, FocusCard, 'Focus');
+
+        // Battery only earns a card of its own where SystemCard has not
+        // already got a battery row -- otherwise it is the same number twice.
+        if (!this._cards.some(c => c._rows && c._rows.battery))
+            add(colRight, BatteryCard, 'Battery');
+
+        columns.add_child(colLeft);
+        columns.add_child(colMid);
+        columns.add_child(colRight);
+
+        // Scrolled, so a short screen gets a scrollbar instead of clipping the
+        // bottom of the right-hand column.
+        const scroller = new St.ScrollView({
+            style_class: 'solvionyx-scroll',
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            x_expand: true,
+            y_expand: true,
+        });
+        scroller.add_actor(columns);
+        sheet.add_child(scroller);
+
+        const footer = new St.BoxLayout({ style_class: 'solvionyx-sheet-footer' });
+        footer.add_child(new St.Label({
+            text: 'P E O P L E   T E C H N O L O G Y   A   B R I G H T E R   T O M O R R O W',
+            style_class: 'solvionyx-footer-line',
+            x_expand: true,
+        }));
+        sheet.add_child(footer);
+
         this.contentLayout.add_child(sheet);
 
         const closeButton = this.addButton({
