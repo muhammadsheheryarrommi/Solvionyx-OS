@@ -1,24 +1,50 @@
 #!/usr/bin/env bash
 # Lint Solvionyx GNOME Shell extensions against the real St/Clutter API.
 #
-# Catches the specific mistake that shipped in the first dashboard build:
+# Catches the mistake that shipped in the first dashboard build:
 #
 #     this.content = new St.BoxLayout({...});
 #
-# `content` is a GObject property that Clutter.Actor already defines, of type
-# ClutterContent. St.BoxLayout inherits it. Assigning a widget to it goes
-# through Clutter's setter, which rejects the type and throws -- so every card
-# failed to construct and the dashboard opened as an empty sheet. The per-widget
-# try/catch turned a hard failure into a silent one.
+# `content` is a GObject property Clutter.Actor already defines, of type
+# ClutterContent. St.BoxLayout inherits the property and is NOT a
+# ClutterContent, so the assignment routes through Clutter's setter, is
+# rejected, and throws -- every dashboard card failed to construct and the
+# sheet opened empty. The per-widget try/catch turned a hard failure silent.
+#
+# WHY THIS IS A TYPE CHECK AND NOT A NAME CHECK
+# ---------------------------------------------
+# The first version flagged any `this.<name> = new ...` where <name> was an
+# inherited GObject property. That is wrong, and it failed a build on
+# perfectly correct upstream code:
+#
+#     this.label_actor = new St.Label(...)    // gnome-shell's window-list
+#
+# `label_actor` has type ClutterActor and an St.Label IS one, so that
+# assignment is fine. The defect is never "assigns to an inherited property" --
+# it is "assigns a value the property's type does not accept".
+#
+# So each entry below pairs a property with the GType it actually requires,
+# and the check asks GObject.type_is_a() whether the assigned class fits.
+# Properties outside the table are not flagged: GJS on this platform will not
+# hand out param specs (GObject.type_class_ref returns a class object that
+# find_property rejects as an instance parameter), so the table is curated
+# rather than discovered. Narrow and correct beats broad and wrong -- a linter
+# that fails builds on valid code gets switched off.
 #
 # Run inside a chroot that has gnome-shell installed:
-#   chroot <root> bash /path/to/check_shell_extensions.sh
+#   chroot <root> bash check_shell_extensions.sh [dir] [--all]
 #
-# Exits non-zero on the first collision found.
+# Scans solvionyx-* extensions by default. --all includes upstream ones too,
+# which is useful for auditing but is not what the build gates on.
 
 set -uo pipefail
 
 EXT_DIR="${1:-/usr/share/gnome-shell/extensions}"
+# Accept --all or all; anything else means "Solvionyx extensions only".
+case "${2:-}" in
+  --all|all) SCOPE=all ;;
+  *)         SCOPE=own ;;
+esac
 TYPELIBS="/usr/lib/gnome-shell:/usr/lib/x86_64-linux-gnu/mutter-11"
 PRELOAD="/usr/lib/gnome-shell/libgnome-shell.so"
 
@@ -30,75 +56,87 @@ PRELOAD="/usr/lib/gnome-shell/libgnome-shell.so"
 # libgnome-shell.so -- so that has to be preloaded for St types to resolve.
 GI_TYPELIB_PATH="$TYPELIBS" LD_PRELOAD="$PRELOAD" gjs -c '
 imports.gi.versions.Clutter = "11";
-const { Clutter, St, GLib, Gio } = imports.gi;
-
-// Every GObject property reachable from the widget classes an extension is
-// likely to subclass. GJS exposes them as accessors on the prototype chain.
-function propsOf(ctor) {
-    const out = new Set();
-    let p = ctor.prototype;
-    while (p) {
-        for (const n of Object.getOwnPropertyNames(p)) {
-            const d = Object.getOwnPropertyDescriptor(p, n);
-            if (d && typeof d.get === "function") out.add(n);
-        }
-        p = Object.getPrototypeOf(p);
-    }
-    return out;
-}
-
-const reserved = new Set();
-for (const ctor of [Clutter.Actor, St.Widget, St.BoxLayout, St.Bin, St.Button,
-                    St.Label, St.Icon, St.Entry, St.ScrollView])
-    for (const n of propsOf(ctor)) reserved.add(n);
-
-// Names an extension legitimately sets on purpose. Assigning to these is the
-// documented way to use them, so they are not collisions.
-const intentional = new Set(["style", "style_class", "styleClass", "visible",
-                             "reactive", "text", "label", "opacity", "name",
-                             "width", "height", "x", "y", "vertical"]);
+const { Clutter, GObject, Gio, GLib, St } = imports.gi;
 
 const dirs = ARGV[0];
+const scope = ARGV[1] || "own";
+
+// property name (as written in JS) -> the class its setter demands.
+//
+// These are the CLASSES, not type-name strings. GObject registers types
+// lazily, so GObject.type_from_name("ClutterContent") returns null until
+// something has touched Clutter.Content -- which silently disabled every
+// check and let the injected-bug fixture pass. Referencing the class forces
+// registration and cannot go stale against a typo.
+const EXPECTS = {
+    "content":         Clutter.Content,
+    "layout_manager":  Clutter.LayoutManager,
+    "layoutManager":   Clutter.LayoutManager,
+    "action":          Clutter.Action,
+    "effect":          Clutter.Effect,
+    "constraint":      Clutter.Constraint,
+    "label_actor":     Clutter.Actor,
+    "labelActor":      Clutter.Actor,
+    "child":           Clutter.Actor,
+};
+
+function gtypeOf(expr) {
+    // "St.BoxLayout" / "Clutter.BinLayout" -> its GType, or null.
+    const m = expr.match(/^([A-Za-z_][\w]*)\.([A-Za-z_][\w]*)$/);
+    if (!m) return null;
+    const ns = { St, Clutter, GObject, Gio }[m[1]];
+    if (!ns) return null;
+    const ctor = ns[m[2]];
+    return ctor && ctor.$gtype ? ctor.$gtype : null;
+}
+
 let findings = 0;
 let scanned = 0;
+let skipped = 0;
 
-// GLib.Dir is not introspectable; enumerate with Gio instead.
 const enumerator = Gio.File.new_for_path(dirs).enumerate_children(
     "standard::name,standard::type", Gio.FileQueryInfoFlags.NONE, null);
 let info;
 while ((info = enumerator.next_file(null)) !== null) {
     const name = info.get_name();
-    const path = `${dirs}/${name}`;
-    const jsFiles = ["extension.js", "prefs.js"];
-    for (const f of jsFiles) {
-        const full = `${path}/${f}`;
+
+    // Upstream extensions are not ours to fix, and failing a Solvionyx build
+    // on a GNOME bug helps nobody.
+    if (scope !== "all" && !name.startsWith("solvionyx-")) { skipped++; continue; }
+
+    for (const f of ["extension.js", "prefs.js"]) {
+        const full = `${dirs}/${name}/${f}`;
         if (!GLib.file_test(full, GLib.FileTest.EXISTS)) continue;
         const [ok, bytes] = GLib.file_get_contents(full);
         if (!ok) continue;
         scanned++;
-        const src = new TextDecoder().decode(bytes);
-        const lines = src.split("\n");
-        lines.forEach((line, i) => {
-            // this.<ident> = new <Something>(   -- assigning an object to a
-            // property name the widget base classes already own.
-            const m = line.match(/\bthis\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*new\s+/);
+
+        new TextDecoder().decode(bytes).split("\n").forEach((line, i) => {
+            const m = line.match(/\bthis\.([A-Za-z_][\w]*)\s*=\s*new\s+([\w.]+)\s*\(/);
             if (!m) return;
-            const prop = m[1];
-            if (prop.startsWith("_")) return;          // private, never a GObject prop
-            if (intentional.has(prop)) return;
-            if (!reserved.has(prop)) return;
-            print(`[ERROR] ${name}/${f}:${i + 1}: assigns to "${prop}", which is a ` +
-                  `GObject property inherited from Clutter/St.`);
+            const [, prop, cls] = m;
+            const expects = EXPECTS[prop];
+            if (!expects || !expects.$gtype) return;
+
+            const wanted = expects.$gtype;
+            const got = gtypeOf(cls);
+            if (!got) return;                             // cannot prove it either way
+            if (GObject.type_is_a(got, wanted)) return;   // correct code
+
+            print(`[ERROR] ${name}/${f}:${i + 1}`);
             print(`        ${line.trim()}`);
-            print(`        Setting it routes through the GObject setter and will ` +
-                  `throw if the type does not match. Rename it.`);
+            print(`        "${prop}" is a GObject property requiring ` +
+                  `${GObject.type_name(wanted)}, but ${cls} is not one.`);
+            print("        The assignment goes through the GObject setter and " +
+                  "will throw. Rename the field.");
             findings++;
         });
     }
 }
 
-print(`scanned ${scanned} extension source file(s)`);
+print(`scanned ${scanned} source file(s) in ${scope === "all" ? "all" : "Solvionyx"} ` +
+      `extensions` + (skipped ? `, skipped ${skipped} upstream` : ""));
 if (findings === 0)
-    print("no GObject property collisions");
+    print("no GObject property type mismatches");
 imports.system.exit(findings === 0 ? 0 : 1);
-' "$EXT_DIR"
+' "$EXT_DIR" "$SCOPE"
