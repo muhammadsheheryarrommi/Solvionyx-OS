@@ -44,5 +44,33 @@ if [ -n "${NEW_USER:-}" ]; then
     NEW_HOME=$(awk -F: -v u="$NEW_USER" '$1==u {print $6}' "${ROOT}/etc/passwd")
     rm -f "${ROOT}${NEW_HOME}/.config/gnome-initial-setup-done"
     echo "[cleanup] first-boot setup enabled for ${NEW_USER}"
+
+    # Give the account an explicit avatar.
+    #
+    # Without one, the greeter falls back to whatever the stack offers, and on
+    # a Debian base that turned out to be the red swirl -- which showed up in
+    # the login panel even though every debian*.png in pixmaps and
+    # desktop-base had already been replaced. Rather than keep chasing where
+    # the fallback comes from, set the icon outright: AccountsService reads
+    # this file and GDM renders exactly what it names.
+    FACE="/usr/share/pixmaps/faces/solvionyx.png"
+    if [ -f "${ROOT}${FACE}" ]; then
+        mkdir -p "${ROOT}/var/lib/AccountsService/users"
+        USERFILE="${ROOT}/var/lib/AccountsService/users/${NEW_USER}"
+        if [ -f "$USERFILE" ] && grep -q '^\[User\]' "$USERFILE"; then
+            # Keep whatever else the file already says; only set Icon.
+            sed -i '/^Icon=/d' "$USERFILE"
+            sed -i "/^\[User\]/a Icon=${FACE}" "$USERFILE"
+        else
+            printf '[User]\nIcon=%s\nSystemAccount=false\n' "$FACE" > "$USERFILE"
+        fi
+        # A copy in the home directory too: ~/.face is the other place the
+        # stack looks, and it is what survives an AccountsService reset.
+        cp -f "${ROOT}${FACE}" "${ROOT}${NEW_HOME}/.face" 2>/dev/null || true
+        chown "${NEW_USER}:${NEW_USER}" "${ROOT}${NEW_HOME}/.face" 2>/dev/null || true
+        echo "[cleanup] avatar set for ${NEW_USER}"
+    else
+        echo "[cleanup] WARNING: no face image at ${FACE}; avatar left to the stack"
+    fi
 fi
 echo "[cleanup] ok"

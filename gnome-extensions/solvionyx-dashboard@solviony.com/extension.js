@@ -33,6 +33,21 @@ function closeDashboard() {
         _dashboard.close();
 }
 
+/** Let a label wrap instead of forcing its card wider than the screen.
+ *
+ * St.Label does not wrap by default -- it grows. Three cards each sized to
+ * their longest unbroken sentence pushed the sheet past the monitor edge and
+ * the right-hand column was clipped.
+ */
+function wrapped(label) {
+    try {
+        label.clutter_text.line_wrap = true;
+        label.clutter_text.line_wrap_mode = imports.gi.Pango.WrapMode.WORD_CHAR;
+        label.clutter_text.ellipsize = imports.gi.Pango.EllipsizeMode.NONE;
+    } catch (e) {}
+    return label;
+}
+
 const _decoder = new TextDecoder('utf-8');
 
 function _readFile(path) {
@@ -86,10 +101,10 @@ class SolvionyxCard extends St.BoxLayout {
     /** Shown when a data source is genuinely unavailable. */
     setUnavailable(reason) {
         this.body.destroy_all_children();
-        this.body.add_child(new St.Label({
+        this.body.add_child(wrapped(new St.Label({
             text: reason,
             style_class: 'solvionyx-muted',
-        }));
+        })));
     }
 });
 
@@ -315,7 +330,7 @@ class SolvionyxMediaCard extends Card {
     _init() {
         super._init('Media');
         this._title = new St.Label({ style_class: 'solvionyx-media-title' });
-        this._artist = new St.Label({ style_class: 'solvionyx-muted' });
+        this._artist = wrapped(new St.Label({ style_class: 'solvionyx-muted' }));
         this.body.add_child(this._title);
         this.body.add_child(this._artist);
 
@@ -490,7 +505,7 @@ class SolvionyxFocusCard extends Card {
             this._settings = new Gio.Settings({
                 schema_id: 'org.gnome.desktop.notifications',
             });
-            this._label = new St.Label({ style_class: 'solvionyx-row-label' });
+            this._label = wrapped(new St.Label({ style_class: 'solvionyx-row-label' }));
             this.body.add_child(this._label);
 
             this._button = new St.Button({ style_class: 'solvionyx-pill-button' });
@@ -564,10 +579,10 @@ class SolvionyxTasksCard extends Card {
         this._list.destroy_all_children();
         const tasks = this._settings.get_strv('tasks');
         if (tasks.length === 0) {
-            this._list.add_child(new St.Label({
+            this._list.add_child(wrapped(new St.Label({
                 text: 'Nothing on the list',
                 style_class: 'solvionyx-muted',
-            }));
+            })));
             this.setBadge(null);
             return;
         }
@@ -708,11 +723,19 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
         sheet.add_child(row3);
         this.contentLayout.add_child(sheet);
 
-        this.addButton({
+        const closeButton = this.addButton({
             label: 'Close',
             action: () => this.close(),
             key: Clutter.KEY_Escape,
         });
+        // ModalDialog's button box is a homogeneous Clutter.BoxLayout, so a
+        // single button is allocated the full width of the sheet and rendered
+        // as one enormous bar. It still gets that allocation -- it just no
+        // longer fills it.
+        if (closeButton) {
+            closeButton.x_expand = false;
+            closeButton.x_align = Clutter.ActorAlign.CENTER;
+        }
     }
 
     destroy() {

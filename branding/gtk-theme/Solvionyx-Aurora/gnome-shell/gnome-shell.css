@@ -157,10 +157,19 @@
  * is purely visual.
  */
 
-/* ---- The scrim over the Aurora wallpaper ---- */
+/* ---- The Aurora background ----
+ * The scrim is burned into this image rather than layered in CSS: St cannot
+ * put a translucent background-color over a background-image on the same
+ * actor, and the greeter paints nothing behind .login-dialog -- so a
+ * translucent colour alone rendered as a flat dark rectangle with no
+ * wallpaper at all. solvionyx-aurora-greeter.png is the Aurora wallpaper
+ * blended 45% toward #061522, generated at 3840x2160 and scaled with `cover`.
+ */
 .login-dialog,
 .unlock-dialog {
-  background-color: rgba(6, 21, 34, 0.55);   /* deep navy #061522 at 55% */
+  background-color: #061522;
+  background-image: url("file:///usr/share/backgrounds/solvionyx/solvionyx-aurora-greeter.png");
+  background-size: cover;
 }
 
 /* The lock screen's own backdrop. screenShield.js names this actor; it is

@@ -763,6 +763,11 @@ class WelcomeApp(Gtk.Application):
         win = self.props.active_window
         if not win:
             win = WelcomeWindow(self)
+        # show_all() is NOT optional. Gtk.Window.present() maps the window but
+        # leaves every child unshown, because GTK 3 tracks visibility per
+        # widget -- so the window opened as an empty dark rectangle with a
+        # title bar and nothing in it. present() alone is a GTK 4 habit.
+        win.show_all()
         win.present()
 
 

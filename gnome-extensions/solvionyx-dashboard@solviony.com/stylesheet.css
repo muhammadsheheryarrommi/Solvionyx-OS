@@ -53,7 +53,6 @@
     border-radius: 28px;
     padding: 24px;
     spacing: 16px;
-    min-width: 880px;
     color: #12202B;
     font-family: "Inter", "Cantarell", sans-serif;
 }
@@ -80,7 +79,10 @@
     border-radius: 20px;
     padding: 20px;
     spacing: 12px;
-    min-width: 260px;
+    /* 240, not 260, and no min-width on the sheet at all. Three 260px cards
+     * plus gaps and padding overflowed a 1280-wide screen and the right-hand
+     * column was clipped off the edge. */
+    min-width: 240px;
 }
 
 .solvionyx-card-header {

@@ -784,6 +784,13 @@ fi
 sudo install -d "$CHROOT_DIR/usr/share/backgrounds/solvionyx"
 sudo cp -a "$BRANDING_SRC/wallpapers/." "$CHROOT_DIR/usr/share/backgrounds/solvionyx/" || true
 
+# The greeter needs its own copy with the scrim already burned in. St cannot
+# layer a translucent colour over a background-image on the same actor, and the
+# greeter draws no wallpaper behind .login-dialog -- so the first build showed
+# a flat dark rectangle where the Aurora background should have been.
+[ -f "$CHROOT_DIR/usr/share/backgrounds/solvionyx/solvionyx-aurora-greeter.png" ] \
+  || fail "Missing greeter background: branding/wallpapers/solvionyx-aurora-greeter.png"
+
 ###############################################################################
 # AURORA GTK3 + gnome-shell THEME, ICON THEME
 ###############################################################################
@@ -921,9 +928,24 @@ if [ -d "$BRANDING_SRC/grub/Solvionyx-Aurora" ]; then
     "$CHROOT_DIR/usr/share/grub/themes/Solvionyx-Aurora/" 2>/dev/null || true
   log "✓ GRUB theme directory copied"
 fi
-if [ -f "$BRANDING_SRC/grub/background.png" ]; then
-  sudo install -m 0644 "$BRANDING_SRC/grub/background.png" \
-    "$CHROOT_DIR/usr/share/grub/themes/Solvionyx-Aurora/background.png" 2>/dev/null || true
+# The theme directory copied above already brings its own background.png.
+# This step used to overwrite it with $BRANDING_SRC/grub/background.png, which
+# is not an image at all -- it is a 109-byte ASCII file listing three other
+# filenames. theme.txt asks for background.png as `desktop-image`, so GRUB was
+# being handed a text file and drew no background.
+#
+# Use the Aurora wallpaper instead: it is a real 3840x2160 landscape PNG,
+# whereas the theme's own background.png is 1024x1536 portrait and would be
+# distorted on any normal screen. Fail loudly rather than silently shipping an
+# unreadable menu.
+_GRUB_BG_DEST="$CHROOT_DIR/usr/share/grub/themes/Solvionyx-Aurora/background.png"
+if [ -f "$AURORA_WALL" ]; then
+  sudo install -m 0644 "$AURORA_WALL" "$_GRUB_BG_DEST"
+  log "✓ GRUB background set from the Aurora wallpaper"
+fi
+# Whatever ended up there, it has to actually be an image.
+if ! file -b "$_GRUB_BG_DEST" 2>/dev/null | grep -qi 'image data'; then
+  fail "GRUB background is not an image: $(file -b "$_GRUB_BG_DEST" 2>/dev/null)"
 fi
 # Write /etc/default/grub with Solvionyx theme
 sudo tee "$CHROOT_DIR/etc/default/grub" >/dev/null <<'GRUBEOF'
@@ -2000,12 +2022,20 @@ if [ -f "$CHROOT_DIR/usr/share/pixmaps/solvionyx.png" ]; then
     [ -f "$_d" ] && sudo cp -f "$CHROOT_DIR/usr/share/pixmaps/solvionyx.png" "$_d" 2>/dev/null || true
   done
 fi
-# Default user avatar: without this the greeter falls back to desktop-base's
-# Debian swirl for an account with no chosen picture.
+# Default user avatar. Without one the greeter falls back to whatever the
+# stack offers, which on a Debian base is the red swirl -- it showed up in the
+# login panel even with every debian*.png already replaced.
+#
+# Use the SQUARE mark, not solvionyx.png: that one is the 714x140 wordmark and
+# an avatar slot is a circle, so it would be squashed. solvionyx-cleanup-installer
+# then points the created account's AccountsService Icon at this file, so the
+# fallback never gets a say.
 sudo install -d "$CHROOT_DIR/usr/share/pixmaps/faces"
-if [ -f "$CHROOT_DIR/usr/share/pixmaps/solvionyx.png" ]; then
-  sudo cp -f "$CHROOT_DIR/usr/share/pixmaps/solvionyx.png" \
-    "$CHROOT_DIR/usr/share/pixmaps/faces/solvionyx.png" 2>/dev/null || true
+if [ -f "$CHROOT_DIR/usr/share/pixmaps/solvionyx-mark.png" ]; then
+  sudo cp -f "$CHROOT_DIR/usr/share/pixmaps/solvionyx-mark.png" \
+    "$CHROOT_DIR/usr/share/pixmaps/faces/solvionyx.png"
+else
+  fail "No square mark for the default avatar"
 fi
 
 # Debian's own Plymouth theme -- unused once solvionyx is the default, but it is

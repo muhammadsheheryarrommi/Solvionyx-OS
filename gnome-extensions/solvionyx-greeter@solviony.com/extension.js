@@ -128,6 +128,13 @@ class SolvionyxGreeterOverlay extends St.Widget {
     _buildTopLeft() {
         const box = new St.BoxLayout({
             style_class: 'solvionyx-greeter-brand',
+            // x_expand/y_expand are not optional decoration: Clutter applies
+            // x_align/y_align only to an actor that has been GIVEN extra
+            // space, and expand is what asks for it. Without them BinLayout
+            // centres the child and every one of these boxes piles up in the
+            // middle of the screen on top of the login panel.
+            x_expand: true,
+            y_expand: true,
             x_align: Clutter.ActorAlign.START,
             y_align: Clutter.ActorAlign.START,
         });
@@ -171,6 +178,8 @@ class SolvionyxGreeterOverlay extends St.Widget {
         const box = new St.BoxLayout({
             style_class: 'solvionyx-greeter-tagline',
             vertical: true,
+            x_expand: true,
+            y_expand: true,
             x_align: Clutter.ActorAlign.START,
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -202,6 +211,8 @@ class SolvionyxGreeterOverlay extends St.Widget {
 
         const row = new St.BoxLayout({
             style_class: 'solvionyx-greeter-power',
+            x_expand: true,
+            y_expand: true,
             x_align: Clutter.ActorAlign.START,
             y_align: Clutter.ActorAlign.END,
         });
@@ -256,6 +267,8 @@ class SolvionyxGreeterOverlay extends St.Widget {
         const box = new St.BoxLayout({
             style_class: 'solvionyx-greeter-footer',
             vertical: true,
+            x_expand: true,
+            y_expand: true,
             x_align: Clutter.ActorAlign.END,
             y_align: Clutter.ActorAlign.END,
         });
@@ -387,31 +400,45 @@ class SolvionyxGreeterExtension {
             });
         });
 
-        // GDM's bottom-centre logo would be a second copy of branding the
-        // overlay already shows top-left. Hidden, not removed, and only once
-        // the overlay actually exists -- so if the overlay failed to build,
-        // stock GDM keeps its logo.
-        if (this._overlay) {
-            guarded('hide native logo bin', () => {
-                const bin = findByStyleClass(Main.layoutManager.uiGroup,
-                                             'login-dialog-logo-bin');
-                if (bin && bin.visible) {
-                    bin.hide();
-                    this._hiddenLogoBin = bin;
-                }
-            });
-        }
-
-        // The auth prompt is built lazily, after a user is chosen, so the
-        // entry does not exist at enable() time. Poll briefly rather than
-        // hooking GDM's internals.
+        // GDM builds its login dialog lazily, and the auth prompt later still
+        // (only once a user is picked). Neither exists at enable() time, so
+        // both jobs below have to be retried rather than done once.
+        //
+        // The first version hid the logo once, here, and it never found
+        // anything -- which is why the greeter shipped with GDM's own
+        // bottom-centre wordmark filling the lower third of the screen
+        // underneath the new branding.
         this._decorator = new EntryDecorator();
         this._pollId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
-            let done = false;
+            let entryDone = false;
+
+            // GDM's bottom-centre logo duplicates the lockup the overlay puts
+            // top-left. Hidden, not removed, and only while the overlay
+            // actually exists -- a failed overlay leaves stock GDM intact.
+            if (this._overlay && !this._hiddenLogoBin) {
+                guarded('hide native logo bin', () => {
+                    const bin = findByStyleClass(Main.layoutManager.uiGroup,
+                                                 'login-dialog-logo-bin');
+                    if (bin && bin.visible) {
+                        bin.hide();
+                        this._hiddenLogoBin = bin;
+                    }
+                });
+            }
+
             guarded('decorate entry', () => {
-                done = this._decorator.tryDecorate();
+                entryDone = this._decorator.tryDecorate();
             });
-            return done ? GLib.SOURCE_REMOVE : GLib.SOURCE_CONTINUE;
+
+            // Keep polling until both are settled, but not forever: a greeter
+            // sitting on an idle timer for the life of the session is a leak.
+            this._pollTicks = (this._pollTicks || 0) + 1;
+            const settled = entryDone && (this._hiddenLogoBin || !this._overlay);
+            if (settled || this._pollTicks > 120) {
+                this._pollId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            return GLib.SOURCE_CONTINUE;
         });
     }
 
