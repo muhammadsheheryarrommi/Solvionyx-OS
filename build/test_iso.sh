@@ -272,11 +272,16 @@ if grep -q 'Exec=.*solvionyx-firstboot.sh' "$AUTO" 2>/dev/null; then
 else
   bad "welcome autostart bypasses firstboot.sh — initial setup will be skipped"
 fi
-# The app is GTK 3 now; a stray PyQt5 import would mean the old file shipped.
-if grep -q 'PyQt5' "$W/solvionyx-welcome.py" 2>/dev/null; then
+# The app is GTK 3 now; a stray PyQt5 IMPORT would mean the old file shipped.
+# Matching the bare string "PyQt5" is not good enough -- the new file's own
+# docstring explains that the previous implementation was PyQt5, so a plain
+# grep fails on correct code. Anchor to an actual import statement.
+if grep -qE '^[[:space:]]*(from|import)[[:space:]]+PyQt5' "$W/solvionyx-welcome.py" 2>/dev/null; then
   bad "welcome app still imports PyQt5 — the GTK 3 version did not ship"
-else
+elif grep -qE '^[[:space:]]*from[[:space:]]+gi\.repository[[:space:]]+import' "$W/solvionyx-welcome.py" 2>/dev/null; then
   ok "welcome app is the GTK 3 build"
+else
+  bad "welcome app imports neither PyQt5 nor gi.repository — what shipped?"
 fi
 
 ###############################################################################
