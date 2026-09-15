@@ -1,9 +1,15 @@
 [Desktop Entry]
 Type=Application
 Name=Solvionyx Welcome
-Comment=First run welcome experience
+Comment=Set up Solvionyx OS and explore what it can do
+# Launcher in the applications menu. It goes through the same entry point as
+# the autostart entry so there is one code path, not two: firstboot.sh runs
+# gnome-initial-setup when the first-boot marker is still present, then the
+# Welcome screen.
 Exec=/usr/share/solvionyx/welcome-app/solvionyx-firstboot.sh
-Icon=applications-system
+Icon=solvionyx
 Terminal=false
-Categories=Utility;System;
-X-GNOME-Autostart-enabled=true
+Categories=System;
+Keywords=welcome;setup;first;run;solvionyx;aurora;
+StartupNotify=true
+StartupWMClass=solvionyx-welcome

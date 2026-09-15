@@ -1,0 +1,331 @@
+/* Solvionyx OS Aurora -- Welcome screen
+ *
+ * GTK 3 CSS. @AURORA_BACKGROUND@ is substituted at load time with whichever
+ * Aurora wallpaper the image actually ships, so a build with a different file
+ * still gets a background rather than a broken url() and a bare grey window.
+ *
+ * Palette per the brief:
+ *   deep navy     #061522      dark blue   #082B44
+ *   cyan          #08AAFF      bright cyan #10BFFF
+ *   white         #FFFFFF      secondary   #A9C4D8
+ *
+ * Sizes are in px and GTK scales them by the window scale factor, so this
+ * holds from 1280x720 to 4K without a second stylesheet. Text is never
+ * rendered as an image; everything here is a real GtkLabel.
+ */
+
+@define-color aurora_navy       #061522;
+@define-color aurora_blue       #082B44;
+@define-color aurora_cyan       #08AAFF;
+@define-color aurora_cyan_hi    #10BFFF;
+@define-color aurora_text       #FFFFFF;
+@define-color aurora_text_dim   #A9C4D8;
+
+/* ── window and background ─────────────────────────────────────────────── */
+
+window.solvionyx-welcome,
+.solvionyx-welcome {
+    background-color: @aurora_navy;
+    color: @aurora_text;
+    font-family: Inter, Cantarell, sans-serif;
+}
+
+.welcome-background {
+    background-image: url("@AURORA_BACKGROUND@");
+    background-size: cover;
+    background-position: center;
+    background-color: @aurora_navy;
+}
+
+/* A scrim so body text stays readable over whatever the wallpaper does
+ * behind it. Applied to the content root, not the image, so the image itself
+ * is never tinted twice. */
+.welcome-root {
+    background-color: alpha(@aurora_navy, 0.70);
+}
+
+.solvionyx-welcome scrolledwindow,
+.solvionyx-welcome viewport {
+    background-color: transparent;
+}
+
+/* ── header ────────────────────────────────────────────────────────────── */
+
+.brand-name {
+    font-size: 21px;
+    font-weight: 600;
+}
+
+.brand-edition {
+    font-size: 10px;
+    font-weight: 500;
+    color: @aurora_text_dim;
+    letter-spacing: 3px;
+}
+
+button.language-button {
+    background-image: none;
+    background-color: alpha(@aurora_blue, 0.65);
+    border: 1px solid alpha(@aurora_cyan, 0.35);
+    border-radius: 999px;
+    color: @aurora_text;
+    padding: 8px 16px;
+    box-shadow: none;
+}
+
+button.language-button:hover {
+    background-color: alpha(@aurora_cyan, 0.28);
+    border-color: @aurora_cyan;
+}
+
+button.language-button:focus {
+    outline: 2px solid @aurora_cyan_hi;
+    outline-offset: 2px;
+}
+
+/* ── hero ──────────────────────────────────────────────────────────────── */
+
+.hero-title {
+    font-size: 40px;
+    font-weight: 700;
+}
+
+.hero-kicker {
+    font-size: 11px;
+    font-weight: 600;
+    color: @aurora_text_dim;
+    letter-spacing: 2px;
+    padding-top: 6px;
+}
+
+.hero-body {
+    font-size: 14px;
+    color: @aurora_text_dim;
+}
+
+.hero-rule {
+    background-color: @aurora_cyan;
+    min-width: 3px;
+    min-height: 64px;
+    border-radius: 999px;
+}
+
+.hero-quote {
+    font-size: 17px;
+    font-weight: 500;
+    color: @aurora_text;
+}
+
+.hero-underline {
+    background-color: @aurora_cyan;
+    min-width: 34px;
+    min-height: 3px;
+    border-radius: 999px;
+}
+
+/* ── feature cards ─────────────────────────────────────────────────────── */
+
+button.feature-card {
+    /* A minimum height so a one-line and a two-line description produce the
+     * same card, rather than a ragged row. */
+    min-height: 196px;
+    background-image: none;
+    background-color: alpha(@aurora_blue, 0.55);
+    border: 1px solid alpha(@aurora_cyan, 0.30);
+    border-radius: 16px;
+    color: @aurora_text;
+    box-shadow: none;
+    padding: 0;
+}
+
+button.feature-card:hover {
+    background-color: alpha(@aurora_cyan, 0.20);
+    border-color: @aurora_cyan;
+}
+
+button.feature-card:active {
+    background-color: alpha(@aurora_cyan, 0.34);
+}
+
+/* A visible focus ring matters more here than the hover state -- this is how
+ * the screen is usable from the keyboard alone. */
+button.feature-card:focus,
+button.support-row:focus {
+    outline: 2px solid @aurora_cyan_hi;
+    outline-offset: -3px;
+}
+
+.card-icon-ring {
+    border: 2px solid @aurora_cyan;
+    border-radius: 999px;
+    padding: 10px;
+    background-color: alpha(@aurora_cyan, 0.12);
+}
+
+.card-icon {
+    color: @aurora_cyan_hi;
+}
+
+.card-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: @aurora_text;
+}
+
+.card-desc {
+    font-size: 12px;
+    color: @aurora_text_dim;
+}
+
+.card-arrow {
+    background-color: @aurora_cyan;
+    border-radius: 999px;
+    padding: 7px;
+    color: @aurora_text;
+}
+
+button.feature-card:hover .card-arrow {
+    background-color: @aurora_cyan_hi;
+}
+
+/* ── support row ───────────────────────────────────────────────────────── */
+
+button.support-row {
+    background-image: none;
+    background-color: alpha(@aurora_blue, 0.50);
+    border: 1px solid alpha(@aurora_cyan, 0.28);
+    border-radius: 14px;
+    color: @aurora_text;
+    box-shadow: none;
+    padding: 0;
+}
+
+button.support-row:hover {
+    background-color: alpha(@aurora_cyan, 0.18);
+    border-color: @aurora_cyan;
+}
+
+/* ── primary actions ───────────────────────────────────────────────────── */
+
+button.primary-action {
+    background-image: linear-gradient(to right, @aurora_cyan, #4C6BFF);
+    background-color: @aurora_cyan;
+    border: none;
+    border-radius: 999px;
+    color: @aurora_text;
+    font-size: 15px;
+    font-weight: 600;
+    box-shadow: none;
+}
+
+button.primary-action:hover {
+    background-image: linear-gradient(to right, @aurora_cyan_hi, #6580FF);
+}
+
+button.primary-action:focus {
+    outline: 2px solid #FFFFFF;
+    outline-offset: 2px;
+}
+
+button.secondary-action {
+    background-image: none;
+    background-color: alpha(@aurora_blue, 0.70);
+    border: 1px solid alpha(@aurora_cyan, 0.40);
+    border-radius: 999px;
+    color: @aurora_text;
+    font-size: 14px;
+    box-shadow: none;
+}
+
+button.secondary-action:hover {
+    background-color: alpha(@aurora_cyan, 0.24);
+    border-color: @aurora_cyan;
+}
+
+button.secondary-action:focus {
+    outline: 2px solid @aurora_cyan_hi;
+    outline-offset: 2px;
+}
+
+button.secondary-action.signed-in {
+    border-color: #3FC97A;
+    background-color: alpha(#3FC97A, 0.18);
+}
+
+.startup-check {
+    color: @aurora_text_dim;
+    font-size: 13px;
+}
+
+.startup-check check {
+    border-radius: 5px;
+    border: 1px solid alpha(@aurora_cyan, 0.55);
+    background-color: alpha(@aurora_blue, 0.6);
+}
+
+.startup-check check:checked {
+    background-color: @aurora_cyan;
+    border-color: @aurora_cyan;
+    color: @aurora_text;
+}
+
+/* ── footer ────────────────────────────────────────────────────────────── */
+
+.footer-rule {
+    background-color: @aurora_cyan;
+    min-width: 26px;
+    min-height: 2px;
+    border-radius: 999px;
+}
+
+.footer-line {
+    font-size: 9px;
+    color: alpha(@aurora_text_dim, 0.80);
+    letter-spacing: 1px;
+}
+
+/* ── sign-in dialog ────────────────────────────────────────────────────── */
+
+.solviony-id-dialog {
+    background-color: @aurora_navy;
+    color: @aurora_text;
+}
+
+.solviony-id-dialog label {
+    color: @aurora_text;
+}
+
+.id-heading {
+    font-size: 19px;
+    font-weight: 600;
+    color: @aurora_text;
+}
+
+.id-body {
+    font-size: 13px;
+    color: @aurora_text_dim;
+}
+
+/* The user code has to be readable and transcribable at a glance -- this is
+ * the one thing the whole dialog exists to show. */
+.id-code {
+    font-family: monospace;
+    font-size: 30px;
+    font-weight: 700;
+    color: @aurora_cyan_hi;
+    letter-spacing: 6px;
+    background-color: alpha(@aurora_blue, 0.75);
+    border: 1px solid alpha(@aurora_cyan, 0.45);
+    border-radius: 12px;
+    padding: 12px 18px;
+}
+
+.id-error {
+    font-size: 13px;
+    color: #FFB4A2;
+}
+
+.id-status {
+    font-size: 12px;
+    color: @aurora_text_dim;
+}

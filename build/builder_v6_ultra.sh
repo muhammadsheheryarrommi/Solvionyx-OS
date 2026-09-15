@@ -1797,6 +1797,16 @@ sudo install -d "$CHROOT_DIR/usr/share/solvionyx/welcome-app"
 sudo install -d "$CHROOT_DIR/usr/share/solvionyx/welcome-app/ui"
 sudo install -d "$CHROOT_DIR/etc/xdg/autostart"
 
+# The GTK 3 stylesheet the app loads at startup. Without it the window still
+# opens -- the app treats a missing or unparseable sheet as "unstyled but
+# usable" -- but it would be stock Adwaita grey instead of Aurora.
+if [ -f "$WELCOME_SRC/solvionyx-welcome.css" ]; then
+  copy_unix_file "$WELCOME_SRC/solvionyx-welcome.css" \
+    "$CHROOT_DIR/usr/share/solvionyx/welcome-app/solvionyx-welcome.css" 644
+else
+  fail "Missing welcome stylesheet: $WELCOME_SRC/solvionyx-welcome.css"
+fi
+
 # Main welcome script
 if [ -f "$WELCOME_SRC/solvionyx-welcome.py" ]; then
   copy_unix_file "$WELCOME_SRC/solvionyx-welcome.py" \
@@ -1824,12 +1834,27 @@ if [ -f "$WELCOME_SRC/solvionyx-welcome.desktop" ]; then
     "$CHROOT_DIR/usr/share/applications/solvionyx-welcome.desktop" 644
 fi
 
-# Autostart entry — runs on first login after install
+# Autostart entry -- runs on first login after install.
+#
+# This used to exec solvionyx-welcome.py DIRECTLY, which bypassed
+# solvionyx-firstboot.sh entirely. Three consequences, all real:
+#   * gnome-initial-setup never ran from here, so the documented first-run
+#     order (initial setup, then Welcome) did not happen;
+#   * /var/lib/solvionyx/firstboot was never cleared, because firstboot.sh is
+#     the only thing that clears it;
+#   * and there was no gate at all on re-showing, so Welcome came back on
+#     every single login with no way to turn it off.
+#
+# Going through firstboot.sh restores the intended sequence and gives the
+# "Show this screen at startup" checkbox something to actually switch: it
+# writes the standard freedesktop override at
+# ~/.config/autostart/solvionyx-welcome.desktop with
+# X-GNOME-Autostart-enabled=false, which shadows this entry.
 sudo tee "$CHROOT_DIR/etc/xdg/autostart/solvionyx-welcome.desktop" >/dev/null <<'WEOF'
 [Desktop Entry]
 Type=Application
 Name=Solvionyx Welcome
-Exec=/usr/bin/python3 /usr/share/solvionyx/welcome-app/solvionyx-welcome.py
+Exec=/usr/share/solvionyx/welcome-app/solvionyx-firstboot.sh
 Icon=solvionyx
 Comment=Welcome to Solvionyx OS
 X-GNOME-Autostart-enabled=true

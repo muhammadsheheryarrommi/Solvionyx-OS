@@ -254,6 +254,32 @@ else
 fi
 
 ###############################################################################
+head_ "6b. Welcome screen"
+###############################################################################
+W="$R/usr/share/solvionyx/welcome-app"
+check "welcome app installed" test -x "$W/solvionyx-welcome.py"
+check "welcome stylesheet installed" test -f "$W/solvionyx-welcome.css"
+check "first-run script installed" test -x "$W/solvionyx-firstboot.sh"
+check "GTK 3 python bindings present" test -d "$R/usr/lib/python3/dist-packages/gi"
+check "Solviony ID GTK dialog installed" test -f "$R/usr/lib/solvionyx/solviony_id/gtk_widgets.py"
+check "qrencode present for the sign-in QR" test -x "$R/usr/bin/qrencode"
+# The autostart entry must go through firstboot.sh. Pointing it straight at
+# the .py skips gnome-initial-setup, never clears the first-boot marker, and
+# leaves no way to stop Welcome reappearing every login.
+AUTO="$R/etc/xdg/autostart/solvionyx-welcome.desktop"
+if grep -q 'Exec=.*solvionyx-firstboot.sh' "$AUTO" 2>/dev/null; then
+  ok "welcome autostart goes through firstboot.sh"
+else
+  bad "welcome autostart bypasses firstboot.sh — initial setup will be skipped"
+fi
+# The app is GTK 3 now; a stray PyQt5 import would mean the old file shipped.
+if grep -q 'PyQt5' "$W/solvionyx-welcome.py" 2>/dev/null; then
+  bad "welcome app still imports PyQt5 — the GTK 3 version did not ship"
+else
+  ok "welcome app is the GTK 3 build"
+fi
+
+###############################################################################
 head_ "7. Shell stylesheets parse (St's own engine)"
 ###############################################################################
 # St logs a warning and half-applies a broken stylesheet rather than failing,
