@@ -77,6 +77,9 @@ class AIAssistantWindow(Gtk.Window):
     def check_service(self):
         """Check if AI service is running"""
         try:
+            # Bring the service up if it is merely stopped, rather than
+            # reporting a failure the user has to fix by hand.
+            solvy_endpoint.ensure_running()
             data = solvy_endpoint.status()
             providers = data.get('providers', [])
             if providers:

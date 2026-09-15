@@ -39,14 +39,20 @@ RestartSec=10
 StandardOutput=journal
 StandardError=journal
 
-# Hardening. Lighter than the old system unit's because a user service already
-# cannot reach anything the user cannot, but the cheap ones still apply.
+# Hardening, deliberately limited to what cannot itself cause a start failure.
+#
+# This unit previously carried ProtectSystem=strict, ProtectHome=read-only,
+# PrivateTmp=true and ReadWritePaths=%t. All of those need mount namespaces,
+# and ProtectSystem=strict makes the whole hierarchy read-only INCLUDING /run
+# -- so the service depends on ReadWritePaths=%t being resolved correctly just
+# to create its own socket. If any of that fails the service exits, Restart=
+# retries until the start limit, and the user sees nothing but Solvy saying
+# "Service not running" with no clue why.
+#
+# The trade is small. This is a user unit: it already runs as the user and
+# cannot reach anything the user cannot, so mount-namespace hardening was
+# buying very little on top. NoNewPrivileges is free and keeps its value.
 NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=%t
-ReadOnlyPaths=/opt/solvionyx-ai
 
 [Install]
 # default.target, NOT graphical-session.target.

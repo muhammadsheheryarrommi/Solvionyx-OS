@@ -204,6 +204,30 @@ else
 fi
 
 ###############################################################################
+head_ "4b. Locale"
+###############################################################################
+# No generated locale meant gnome-terminal-server refused to start and the
+# terminal window closed the instant it opened, with nothing logged anywhere
+# the user would see. It also left everything falling back to C.
+if [ -d "$R/usr/lib/locale/en_US.utf8" ] || \
+   ls "$R"/usr/lib/locale/*/LC_CTYPE >/dev/null 2>&1; then
+  ok "a UTF-8 locale is generated"
+else
+  bad "NO locale generated — gnome-terminal will open and close instantly"
+  ls "$R/usr/lib/locale" 2>/dev/null | sed 's/^/      /'
+fi
+if grep -q "^LANG=" "$R/etc/default/locale" 2>/dev/null; then
+  ok "default locale is set ($(grep '^LANG=' "$R/etc/default/locale"))"
+else
+  bad "/etc/default/locale has no LANG"
+fi
+if grep -qE "^en_US.UTF-8 UTF-8" "$R/etc/locale.gen" 2>/dev/null; then
+  ok "en_US.UTF-8 is enabled in locale.gen"
+else
+  bad "locale.gen has no active en_US.UTF-8 entry"
+fi
+
+###############################################################################
 head_ "5. Installer"
 ###############################################################################
 check "Calamares binary present" test -x "$R/usr/bin/calamares"
@@ -335,6 +359,19 @@ check "shared endpoint helper installed" test -f "$R/opt/solvionyx-ai/solvy_endp
 # token from their keyring, which a system service cannot do, and an
 # unauthenticated localhost port would let any local user spend that quota.
 check "AI service is a per-user unit" test -f "$R/usr/lib/systemd/user/solvionyx-ai.service"
+# Mount-namespace sandboxing in a user unit can fail at start with nothing
+# visible but "Service not running", and buys little for a service already
+# confined to the user.
+if grep -qE "^(ProtectSystem|ProtectHome|PrivateTmp)=" "$R/usr/lib/systemd/user/solvionyx-ai.service" 2>/dev/null; then
+  bad "AI user unit still carries namespace sandboxing that can block startup"
+else
+  ok "AI user unit has no start-blocking sandboxing"
+fi
+if grep -q "ensure_running" "$R/opt/solvionyx-ai/solvy_endpoint.py" 2>/dev/null; then
+  ok "Solvy can start its own service"
+else
+  bad "Solvy cannot recover from a stopped service"
+fi
 # graphical-session.target is PASSIVE -- systemd.special(7) says it is
 # activated BY the session manager, not installed into. Enabling against it
 # put the symlink somewhere nothing ever pulled, and Solvy opened on a fresh

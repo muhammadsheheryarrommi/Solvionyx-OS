@@ -31,6 +31,8 @@ from __future__ import annotations
 import json
 import os
 import socket
+import subprocess
+import time
 
 SOCKET_NAME = "solvionyx-ai.sock"
 REQUEST_TIMEOUT = 60
@@ -74,6 +76,33 @@ def is_running() -> bool:
         return False
 
 
+def ensure_running(timeout: float = 6.0) -> bool:
+    """Start the service if it is not up, and wait briefly for its socket.
+
+    Printing "systemctl --user start solvionyx-ai.service" at somebody and
+    expecting them to open a terminal is not a recovery path -- especially on
+    a machine where the terminal itself was broken. The unit is a per-user
+    one, so starting it needs no privileges and no prompt.
+
+    Returns True if the service is answering by the time this gives up.
+    """
+    if is_running():
+        return True
+    try:
+        subprocess.run(
+            ["systemctl", "--user", "start", "solvionyx-ai.service"],
+            capture_output=True, timeout=10, check=False)
+    except Exception:
+        return False
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if is_running():
+            return True
+        time.sleep(0.25)
+    return False
+
+
 def request(route: str, payload: dict | None = None,
             timeout: int = REQUEST_TIMEOUT) -> dict:
     """POST JSON to the local service and return its JSON reply.
@@ -88,11 +117,22 @@ def request(route: str, payload: dict | None = None,
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(timeout)
         sock.connect(path)
-    except OSError as exc:
-        raise ConnectionError(
-            f"Solvy's AI service is not running ({path}: {exc}). "
-            "Start it with: systemctl --user start solvionyx-ai.service"
-        ) from exc
+    except OSError:
+        # One attempt to bring it up before giving up, so a service that
+        # simply is not started yet does not look like a broken install.
+        if ensure_running():
+            try:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.settimeout(timeout)
+                sock.connect(path)
+            except OSError as exc2:
+                raise ConnectionError(
+                    f"Solvy's AI service did not come up ({path}: {exc2})."
+                ) from exc2
+        else:
+            raise ConnectionError(
+                "Solvy's AI service could not be started. Check it with: "
+                "systemctl --user status solvionyx-ai.service")
 
     try:
         req = (

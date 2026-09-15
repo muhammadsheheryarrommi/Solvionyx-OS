@@ -12,6 +12,7 @@ docs/integration-guide.md, not guessed.
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -30,6 +31,17 @@ from solviony_id.constants import (
 )
 
 TIMEOUT_SECONDS = 15
+
+# The device-code request gets far longer than the rest.
+#
+# Measured against the live endpoint, it returns anywhere between 0.4 and 9.1
+# seconds -- TLS connect is a steady 0.1s, so the variance is server-side
+# processing. 15 seconds is comfortable on a desktop and not comfortable at
+# all inside an emulated VM, where it surfaced as "The read operation timed
+# out" before any code was ever shown. This is a one-shot, user-initiated
+# request, so waiting longer costs nothing and failing early costs the whole
+# sign-in.
+DEVICE_CODE_TIMEOUT_SECONDS = 45
 
 
 class DeviceFlowError(Exception):
@@ -92,7 +104,7 @@ class TokenResponse:
     token_type: str = "Bearer"
 
 
-def _post_form(url: str, fields: dict) -> tuple[int, dict]:
+def _post_form(url: str, fields: dict, timeout: int | None = None) -> tuple[int, dict]:
     """Returns (http_status, parsed_json_body). Raises NetworkError if the
     request never got a response at all (DNS failure, connection refused,
     timeout) -- as opposed to the server responding with an error status,
@@ -103,7 +115,7 @@ def _post_form(url: str, fields: dict) -> tuple[int, dict]:
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
     req.add_header("Accept", "application/json")
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
+        with urllib.request.urlopen(req, timeout=timeout or TIMEOUT_SECONDS) as resp:
             return resp.status, json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
         try:
@@ -154,7 +166,23 @@ def _get_json(url: str, bearer: str) -> tuple[int, dict]:
 
 
 def request_device_code(client_id: str = CLIENT_ID) -> DeviceCodeResponse:
-    status, body = _post_form(DEVICE_CODE_URL, {"client_id": client_id, "scope": ""})
+    # One retry on a network failure. The endpoint's response time swings by
+    # more than an order of magnitude, and losing the whole sign-in to a
+    # single slow request is a poor trade when retrying costs one round trip.
+    last: Exception | None = None
+    for attempt in range(2):
+        try:
+            status, body = _post_form(
+                DEVICE_CODE_URL, {"client_id": client_id, "scope": ""},
+                timeout=DEVICE_CODE_TIMEOUT_SECONDS)
+            break
+        except NetworkError as exc:
+            last = exc
+            if attempt == 0:
+                time.sleep(1)
+    else:
+        raise NetworkError(
+            f"Could not reach Solviony ID after two attempts: {last}")
     if status != 200:
         raise DeviceFlowError(f"device code request failed: HTTP {status} {body}")
     return DeviceCodeResponse(
