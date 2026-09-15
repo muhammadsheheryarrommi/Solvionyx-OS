@@ -303,6 +303,25 @@ check "shared endpoint helper installed" test -f "$R/opt/solvionyx-ai/solvy_endp
 # token from their keyring, which a system service cannot do, and an
 # unauthenticated localhost port would let any local user spend that quota.
 check "AI service is a per-user unit" test -f "$R/usr/lib/systemd/user/solvionyx-ai.service"
+# graphical-session.target is PASSIVE -- systemd.special(7) says it is
+# activated BY the session manager, not installed into. Enabling against it
+# put the symlink somewhere nothing ever pulled, and Solvy opened on a fresh
+# boot saying "Service not running". The two units that already work in this
+# image (solviony-id-agent, solvy-voice-agent) both use default.target.wants.
+if [ -e "$R/etc/systemd/user/default.target.wants/solvionyx-ai.service" ]; then
+  ok "AI service is enabled via default.target.wants"
+elif [ -e "$R/etc/systemd/user/graphical-session.target.wants/solvionyx-ai.service" ]; then
+  bad "AI service is enabled against graphical-session.target — it will not start"
+else
+  bad "AI service is not enabled for any target — it will never start"
+fi
+# A blocking call on the GTK main loop froze the window for the full request
+# timeout and GNOME offered to Force Quit it.
+if grep -q "threading.Thread(target=self._query_worker" "$R/opt/solvionyx-ai/ai_launcher.py" 2>/dev/null; then
+  ok "Solvy queries run off the GTK main thread"
+else
+  bad "Solvy queries block the GTK main thread — the window will freeze"
+fi
 if [ -f "$R/etc/systemd/system/solvionyx-ai.service" ]; then
   bad "AI service is STILL installed as a system unit"
 else

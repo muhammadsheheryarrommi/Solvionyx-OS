@@ -30,6 +30,11 @@ _ERROR_MESSAGES = {
     "expired": "The sign-in code expired. You can try again or skip for now.",
     "offline": "Could not reach Solviony ID. Check your connection and try again.",
     "error": "Something went wrong. You can try again or skip for now.",
+    # No Try Again for this one: the OAuth client registration is wrong
+    # server-side and retrying fails identically.
+    "misconfigured": "Solviony ID is not accepting sign-ins from this device "
+                     "yet. This needs fixing on the server -- nothing on this "
+                     "machine can work around it.",
 }
 
 

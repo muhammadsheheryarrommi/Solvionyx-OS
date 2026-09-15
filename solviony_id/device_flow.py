@@ -60,6 +60,14 @@ class NetworkError(DeviceFlowError):
     rather than "denied"."""
 
 
+class ClientMisconfigured(DeviceFlowError):
+    """The OAuth client itself is wrong, server-side.
+
+    Distinct from the transient errors above because no amount of retrying or
+    re-authorising helps -- the registration has to change.
+    """
+
+
 class InvalidToken(DeviceFlowError):
     """A Solviony ID access token was rejected by Cloud's device-token
     exchange (401 invalid_token, per the integration guide) -- the caller
@@ -190,7 +198,26 @@ def poll_once(device_code: str, client_id: str = CLIENT_ID) -> TokenResponse:
         raise AccessDenied()
     if error == "expired_token":
         raise ExpiredToken()
-    raise DeviceFlowError(f"unexpected token response: HTTP {status} {body}")
+    # Anything else is a server-side misconfiguration, not something the user
+    # did. Surface the hint rather than burying it: a Passport client
+    # registered as CONFIDENTIAL rejects the device grant with
+    #   400 invalid_request ... hint: "Check the `client_secret` parameter"
+    # on the very first poll, which reaches the user as a generic "Something
+    # went wrong" two seconds after the code appears. The device grant exists
+    # precisely so a distributed OS holds no secret, so the fix is to register
+    # the client as public -- not to ship one.
+    hint = body.get("hint") or body.get("error_description") or ""
+    if error == "invalid_request" and "client_secret" in str(hint):
+        raise ClientMisconfigured(
+            "Solviony ID rejected this device because its OAuth client is "
+            "registered as confidential (it expects a client_secret). The "
+            "device authorization grant requires a PUBLIC client. This needs "
+            "fixing on the server; nothing can be changed on this machine to "
+            "work around it."
+        )
+    raise DeviceFlowError(
+        f"unexpected token response: HTTP {status} {body}"
+        + (f" -- {hint}" if hint else ""))
 
 
 def refresh_access_token(refresh_token: str, client_id: str = CLIENT_ID) -> TokenResponse:

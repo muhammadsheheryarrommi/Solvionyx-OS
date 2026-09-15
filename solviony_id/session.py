@@ -27,9 +27,13 @@ _CANCEL_CHECK_GRANULARITY = 0.5
 @dataclass(frozen=True)
 class LoginResult:
     success: bool
-    # One of: "denied", "expired", "offline", "cancelled", "error" -- unset
-    # when success is True.
+    # One of: "denied", "expired", "offline", "cancelled", "misconfigured",
+    # "error" -- unset when success is True.
     error: str | None = None
+    # The specific reason, when there is one worth showing. "error" on its own
+    # becomes "Something went wrong", which told a user nothing while the
+    # server was replying with an exact diagnosis.
+    message: str | None = None
     user: dict | None = None
     cloud_connected: bool = False
 
@@ -99,8 +103,16 @@ class Session:
                 return LoginResult(success=False, error="expired")
             except device_flow.NetworkError:
                 return LoginResult(success=False, error="offline")
-            except device_flow.DeviceFlowError:
-                return LoginResult(success=False, error="error")
+            except device_flow.ClientMisconfigured as exc:
+                # Carry the explanation through instead of flattening it to
+                # "error". Retrying cannot help -- the OAuth client
+                # registration is wrong server-side -- so the UI needs to say
+                # that rather than offering Try Again and failing identically.
+                return LoginResult(success=False, error="misconfigured",
+                                   message=str(exc))
+            except device_flow.DeviceFlowError as exc:
+                return LoginResult(success=False, error="error",
+                                   message=str(exc))
             else:
                 return self._finish_login(token, notify)
 

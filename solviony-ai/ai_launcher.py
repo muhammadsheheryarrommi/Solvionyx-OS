@@ -5,6 +5,7 @@ Solvionyx AI Launcher - Simple GUI client
 
 import json
 import sys
+import threading
 from urllib.request import Request, urlopen
 from urllib.error import URLError
 
@@ -101,13 +102,36 @@ class AIAssistantWindow(Gtk.Window):
         
         self.input_entry.set_text("")
         self.response_buffer.set_text(f"You: {prompt}\n\nThinking...")
-        
-        GLib.timeout_add(100, self.query_ai, prompt)
-    
-    def query_ai(self, prompt):
-        """Query AI service"""
+
+        # On a WORKER THREAD, not GLib.timeout_add.
+        #
+        # timeout_add runs the callback on the GTK main loop, and
+        # solvy_endpoint.query() blocks for up to REQUEST_TIMEOUT seconds
+        # waiting on the model. That froze the whole window -- GNOME put up
+        # "Solvy is not responding / Force Quit or Wait" while the text still
+        # read "Thinking...". Same mistake the sign-in dialog avoided.
+        threading.Thread(target=self._query_worker, args=(prompt,),
+                         daemon=True).start()
+
+    def _query_worker(self, prompt):
+        """Runs off the GTK thread; every UI touch goes back through idle_add."""
         try:
             result = solvy_endpoint.query(prompt)
+        except ConnectionError:
+            GLib.idle_add(
+                self.response_buffer.set_text,
+                f"You: {prompt}\n\nSolvy's service is not running.\n"
+                "Start it with: systemctl --user start solvionyx-ai.service")
+            return
+        except Exception as e:
+            GLib.idle_add(self.response_buffer.set_text,
+                          f"You: {prompt}\n\nError: {e}")
+            return
+        GLib.idle_add(self._show_result, prompt, result)
+
+    def _show_result(self, prompt, result):
+        """Back on the GTK thread."""
+        try:
 
             if result.get('status') == 'success':
                 provider = result.get('provider', 'unknown')
@@ -136,10 +160,6 @@ class AIAssistantWindow(Gtk.Window):
                     f"You: {prompt}\n\nError: "
                     + (result.get('message') or 'Unknown error'))
 
-        except ConnectionError as e:
-            self.response_buffer.set_text(
-                f"You: {prompt}\n\nSolvy's service is not running.\n"
-                "Start it with: systemctl --user start solvionyx-ai.service")
         except Exception as e:
             self.response_buffer.set_text(f"You: {prompt}\n\nError: {e}")
 

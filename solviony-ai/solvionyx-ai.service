@@ -49,4 +49,16 @@ ReadWritePaths=%t
 ReadOnlyPaths=/opt/solvionyx-ai
 
 [Install]
-WantedBy=graphical-session.target
+# default.target, NOT graphical-session.target.
+#
+# graphical-session.target is a PASSIVE target: systemd.special(7) says it is
+# activated BY the display/session manager and is not something third-party
+# units should install into. Enabling against it put the symlink in
+# /etc/systemd/user/graphical-session.target.wants/ and the service simply
+# never started -- Solvy opened saying "Service not running" on a fresh boot.
+#
+# The two units in this image that already work -- solviony-id-agent and
+# solvy-voice-agent -- both install into default.target.wants. This now matches
+# them. PartOf=graphical-session.target above still ties its lifetime to the
+# session, so it stops on logout.
+WantedBy=default.target

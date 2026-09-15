@@ -46,6 +46,11 @@ _ERROR_MESSAGES = {
     "expired": "The sign-in code expired. You can try again or skip for now.",
     "offline": "Could not reach Solviony ID. Check your connection and try again.",
     "error": "Something went wrong. You can try again or skip for now.",
+    # No Try Again for this one: the OAuth client registration is wrong
+    # server-side and retrying fails identically.
+    "misconfigured": "Solviony ID is not accepting sign-ins from this device "
+                     "yet. This needs fixing on the server -- nothing on this "
+                     "machine can work around it.",
 }
 
 
@@ -198,8 +203,11 @@ class SignInDialog(Gtk.Dialog):
         if getattr(result, "error", None) == "cancelled":
             return GLib.SOURCE_REMOVE
         if getattr(result, "error", None):
+            detail = getattr(result, "message", None)
             self._show_error(_ERROR_MESSAGES.get(result.error,
-                                                 _ERROR_MESSAGES["error"]))
+                                                 _ERROR_MESSAGES["error"]),
+                             detail=detail,
+                             retryable=result.error != "misconfigured")
             return GLib.SOURCE_REMOVE
 
         self.signed_in = True
@@ -215,14 +223,20 @@ class SignInDialog(Gtk.Dialog):
         self.response(Gtk.ResponseType.OK)
         return GLib.SOURCE_REMOVE
 
-    def _show_error(self, message):
+    def _show_error(self, message, detail=None, retryable=True):
         self._heading.set_text("Sign-in did not complete")
         self._body.set_text(message)
         self._body.get_style_context().add_class("id-error")
         self._code.hide()
         self._qr.hide()
-        self._status.set_text("")
-        self._retry.show()
+        # The server's own words, when it gave any. Small and secondary, but
+        # present -- it is what turns "Something went wrong" into something
+        # somebody can act on.
+        self._status.set_text(detail or "")
+        if retryable:
+            self._retry.show()
+        else:
+            self._retry.hide()
         return GLib.SOURCE_REMOVE
 
     # -- teardown -------------------------------------------------------------
