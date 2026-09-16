@@ -49,6 +49,15 @@ if [ -f "$MARKER" ]; then
         fi
     fi
 
+    # Solviony ID, right after gnome-initial-setup's own "Connect Your Online
+    # Accounts" page. It cannot BE a row on that page -- GNOME Online Accounts
+    # providers are compiled into libgoa-backend with no registration point --
+    # so it is the next step in the same sequence instead. Exits at once if
+    # the user is already signed in, and never blocks first boot on failure.
+    if [ -x /usr/libexec/solvionyx-firstrun-signin ]; then
+        /usr/libexec/solvionyx-firstrun-signin || true
+    fi
+
     # Only now is first boot genuinely over.
     rm -f "$MARKER" 2>/dev/null || true
 fi

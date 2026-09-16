@@ -34,14 +34,35 @@ TIMEOUT_SECONDS = 15
 
 # The device-code request gets far longer than the rest.
 #
-# Measured against the live endpoint, it returns anywhere between 0.4 and 9.1
-# seconds -- TLS connect is a steady 0.1s, so the variance is server-side
-# processing. 15 seconds is comfortable on a desktop and not comfortable at
-# all inside an emulated VM, where it surfaced as "The read operation timed
-# out" before any code was ever shown. This is a one-shot, user-initiated
-# request, so waiting longer costs nothing and failing early costs the whole
-# sign-in.
-DEVICE_CODE_TIMEOUT_SECONDS = 45
+# The earlier figure here -- "anywhere between 0.4 and 9.1 seconds" -- was
+# measured on a warm origin and is wrong for the case that matters. Measured
+# again 2026-09-15 from the VM, three consecutive real calls:
+#
+#     run 1: 35.83s      run 2: 4.75s      run 3: 0.80s
+#
+# and a curl of the same endpoint peaked at 44.14s. That is solviony.com's
+# PHP-FPM cold start, not the network: DNS is 4ms, TCP connect 50ms and TLS
+# 110ms on every one of those calls. The FIRST sign-in attempt after the
+# origin has been idle is the slow one, which is precisely the attempt every
+# new user makes.
+#
+# 45 seconds left 0.9 seconds of margin against a measured 44.14. That is not
+# a timeout, it is a coin toss, and losing it fails the whole sign-in with
+# "Could not reach Solviony ID" on a server that was about to answer.
+# CLAUDE.md's own rule for this origin is 60-90 seconds; this takes the top
+# of that range. Waiting longer on a one-shot, user-initiated request costs
+# nothing. SLOW_REQUEST_HINT_SECONDS below is what keeps it from looking
+# frozen while it waits.
+DEVICE_CODE_TIMEOUT_SECONDS = 90
+
+# After this long with no code, the sign-in UI explains the wait rather than
+# continuing to show the same "Requesting a sign-in code..." line. Set just
+# above the warm-path times above, so a normal fast request never shows it.
+SLOW_REQUEST_HINT_SECONDS = 8
+
+SLOW_REQUEST_HINT = ("Still waiting for Solviony ID. The first request after "
+                     "a quiet period can take up to a minute while the server "
+                     "wakes up.")
 
 
 class DeviceFlowError(Exception):

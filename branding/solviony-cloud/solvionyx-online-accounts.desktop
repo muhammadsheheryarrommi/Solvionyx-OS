@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Online Accounts
+Comment=Connect Solviony Cloud to this device
+Exec=/usr/share/solvionyx/control-center/solvionyx-control-center.py
+Icon=solviony-cloud
+Terminal=false
+Categories=Settings;X-GNOME-Settings-Panel;
+Keywords=online;accounts;cloud;solviony;sync;sign in;
+StartupNotify=true

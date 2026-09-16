@@ -76,13 +76,19 @@ def is_running() -> bool:
         return False
 
 
-def ensure_running(timeout: float = 6.0) -> bool:
+def ensure_running(timeout: float = 15.0) -> bool:
     """Start the service if it is not up, and wait briefly for its socket.
 
     Printing "systemctl --user start solvionyx-ai.service" at somebody and
     expecting them to open a terminal is not a recovery path -- especially on
     a machine where the terminal itself was broken. The unit is a per-user
     one, so starting it needs no privileges and no prompt.
+
+    The budget was 6 seconds, which was not the cause of the "Service not
+    running" reports -- ai_service.py was spending up to 30 seconds probing
+    the network BEFORE it bound the socket, so no budget short of 30s would
+    have helped (see _probe_network there; it binds first now). 15 seconds is
+    headroom for a cold start on slow storage, not a workaround.
 
     Returns True if the service is answering by the time this gives up.
     """

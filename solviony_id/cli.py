@@ -11,6 +11,7 @@ import argparse
 import json
 import sys
 
+from solviony_id import doctor
 from solviony_id.session import Session
 
 
@@ -24,7 +25,20 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("token", help="print the current access token (for other tools to consume)")
     sub.add_parser("logout", help="clear local sign-in state (local only -- see docs)")
 
+    doctor_cmd = sub.add_parser(
+        "doctor", help="diagnose why a sign-in is not being remembered")
+    doctor_cmd.add_argument("--json", action="store_true", help="machine-readable output")
+    doctor_cmd.add_argument(
+        "--repair", action="store_true",
+        help="move an unusable login keyring aside so a fresh one is created at next login")
+
     args = parser.parse_args(argv)
+
+    # doctor runs before Session() on purpose: it has to work on exactly the
+    # machines where the rest of this does not.
+    if args.command == "doctor":
+        return doctor.run(as_json=args.json, do_repair=args.repair)
+
     session = Session()
 
     if args.command == "status":
@@ -39,6 +53,12 @@ def main(argv: list[str] | None = None) -> int:
                 print("Not signed in.")
             if not data["secure_storage"]:
                 print("Warning: secure storage (keyring) is not reachable.", file=sys.stderr)
+            elif not data.get("durable_storage", True):
+                # Readable but not durable: the sign-in works right now and is
+                # gone at logout. Saying nothing here is how this went
+                # unnoticed through three sign-ins.
+                print("Warning: this sign-in will NOT survive logout -- no durable "
+                      "keyring is unlocked. Run: solviony-id doctor", file=sys.stderr)
         return 0
 
     if args.command == "token":

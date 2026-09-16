@@ -30,6 +30,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, GLib, Gtk  # noqa: E402
 
+from solviony_id import device_flow
 from solviony_id.session import Session
 
 # Same wording as the Qt dialog, so the two toolkits do not describe identical
@@ -45,6 +46,10 @@ _ERROR_MESSAGES = {
     "denied": "Sign-in was declined. You can try again or skip for now.",
     "expired": "The sign-in code expired. You can try again or skip for now.",
     "offline": "Could not reach Solviony ID. Check your connection and try again.",
+    # Sign-in worked; storing it did not. See keyring_store._is_ephemeral().
+    "storage": ("Signed in, but this device could not store the session so it "
+                "would be forgotten at logout. Open a Terminal and run:\n\n"
+                "    solviony-id doctor"),
     "error": "Something went wrong. You can try again or skip for now.",
     # No Try Again for this one: the OAuth client registration is wrong
     # server-side and retrying fails identically.
@@ -136,8 +141,26 @@ class SignInDialog(Gtk.Dialog):
 
         # The device-code request is a network call and must not block the UI
         # either, so it goes on the same worker thread as the polling.
+        # A cold solviony.com takes ~36-44s to hand out the first code (see
+        # device_flow.DEVICE_CODE_TIMEOUT_SECONDS). Leaving "Requesting a
+        # sign-in code..." on screen that whole time reads as a hang, and the
+        # user's own report was exactly that: "takes forever". Explain the
+        # wait instead. One-shot; _show_code/_show_error cancel it.
+        self._slow_hint_id = GLib.timeout_add_seconds(
+            device_flow.SLOW_REQUEST_HINT_SECONDS, self._show_slow_hint)
+
         self._thread = threading.Thread(target=self._worker, daemon=True)
         self._thread.start()
+
+    def _show_slow_hint(self):
+        self._status.set_text(device_flow.SLOW_REQUEST_HINT)
+        self._slow_hint_id = 0
+        return GLib.SOURCE_REMOVE
+
+    def _cancel_slow_hint(self):
+        if getattr(self, "_slow_hint_id", 0):
+            GLib.source_remove(self._slow_hint_id)
+            self._slow_hint_id = 0
 
     def _worker(self):
         try:
@@ -161,6 +184,7 @@ class SignInDialog(Gtk.Dialog):
     # -- UI updates, always on the main loop ----------------------------------
 
     def _show_code(self, code):
+        self._cancel_slow_hint()
         self._body.set_text(
             f"Go to {code.verification_uri} and enter this code, "
             "or scan the QR code below.")
@@ -224,6 +248,7 @@ class SignInDialog(Gtk.Dialog):
         return GLib.SOURCE_REMOVE
 
     def _show_error(self, message, detail=None, retryable=True):
+        self._cancel_slow_hint()
         self._heading.set_text("Sign-in did not complete")
         self._body.set_text(message)
         self._body.get_style_context().add_class("id-error")

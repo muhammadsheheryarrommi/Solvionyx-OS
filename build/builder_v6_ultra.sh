@@ -822,9 +822,25 @@ ID=solvionyx
 ID_LIKE=debian
 VERSION="Aurora"
 VERSION_ID=aurora
-HOME_URL="https://solviony.com"
-SUPPORT_URL="https://solviony.com/support"
-BUG_REPORT_URL="https://github.com/solviony/Solvionyx-OS/issues"
+# Every URL here is fetched by real software: GNOME's About panel links
+# HOME_URL, and distro tooling reads SUPPORT_URL and BUG_REPORT_URL. All three
+# were checked on 2026-09-15 and only the product page answered.
+#
+#   solviony.com                              200 but is the company site, not
+#                                             the OS -- HOME_URL should name
+#                                             the product
+#   solviony.com/support                      404
+#   github.com/solviony/Solvionyx-OS          404 -- wrong org entirely; the
+#                                             repository is under
+#                                             Moonbridgesystems, which itself
+#                                             404s anonymously because it is
+#                                             private
+#
+# BUG_REPORT_URL pointing at a product page is a stopgap, not a good end state.
+# Change it to the real issues URL the moment the repository is public.
+HOME_URL="https://solviony.com/products/solvionyx-os"
+SUPPORT_URL="https://solviony.com/products/solvionyx-os"
+BUG_REPORT_URL="https://solviony.com/products/solvionyx-os"
 LOGO=solvionyx
 EOL
 [ -e /etc/os-release ] || ln -s /usr/lib/os-release /etc/os-release
@@ -895,6 +911,114 @@ fi
 sudo install -d "$CHROOT_DIR/usr/share/backgrounds/solvionyx"
 sudo cp -a "$BRANDING_SRC/wallpapers/." "$CHROOT_DIR/usr/share/backgrounds/solvionyx/" || true
 
+# libadwaita recolouring.
+#
+# Settings, Files, Software, Text Editor and Calculator are libadwaita, which
+# compiles its stylesheet into the binary and ignores GTK themes outright --
+# verified on a running install where gtk-theme was 'Solvionyx-Aurora' and all
+# of them were still stock. That is the whole of "the Aurora theme did not
+# reach everywhere".
+#
+# libadwaita does support RECOLOURING: it draws from named colours and loads
+# the user stylesheet after its own, so redefining those names restyles the
+# application. It buys colour, not layout.
+#
+# PER USER, because GTK 4 reads only $XDG_CONFIG_HOME/gtk-4.0/gtk.css and has
+# no system-wide equivalent. /etc/skel covers accounts created later; the loop
+# below covers the ones that already exist (the installer creates the first
+# user before this file lands).
+if [ -f "$BRANDING_SRC/apt/51solvionyx-unattended" ]; then
+  sudo install -d "$CHROOT_DIR/etc/apt/apt.conf.d"
+  copy_unix_file "$BRANDING_SRC/apt/51solvionyx-unattended" \
+    "$CHROOT_DIR/etc/apt/apt.conf.d/51solvionyx-unattended" 644
+  log "✓ unattended-upgrades will accept Solvionyx updates"
+fi
+
+if [ -f "$BRANDING_SRC/gtk-theme/gtk-4.0/gtk.css" ]; then
+  sudo install -d "$CHROOT_DIR/etc/skel/.config/gtk-4.0"
+  copy_unix_file "$BRANDING_SRC/gtk-theme/gtk-4.0/gtk.css" \
+    "$CHROOT_DIR/etc/skel/.config/gtk-4.0/gtk.css" 644
+  sudo install -d "$CHROOT_DIR/usr/share/solvionyx/gtk-4.0"
+  copy_unix_file "$BRANDING_SRC/gtk-theme/gtk-4.0/gtk.css" \
+    "$CHROOT_DIR/usr/share/solvionyx/gtk-4.0/gtk.css" 644
+  log "✓ libadwaita recolouring installed (skel + /usr/share)"
+else
+  log "✗ WARNING: branding/gtk-theme/gtk-4.0/gtk.css not found"
+fi
+
+# The Aurora wallpaper set, and the XML that makes it VISIBLE.
+#
+# gnome-control-center's background panel does not scan a directory -- it reads
+# /usr/share/gnome-background-properties/*.xml and shows exactly what those
+# declare. Images copied to /usr/share/backgrounds/ and nothing else are on
+# disk and invisible, which is why Appearance offered Debian's wallpapers and
+# none of ours.
+if [ -d "$BRANDING_SRC/wallpapers/aurora" ]; then
+  sudo install -d "$CHROOT_DIR/usr/share/backgrounds/solvionyx/aurora"
+  _aurora_count=0
+  for _w in "$BRANDING_SRC/wallpapers/aurora/"*.png; do
+    [ -f "$_w" ] || continue
+    sudo install -m 0644 "$_w" \
+      "$CHROOT_DIR/usr/share/backgrounds/solvionyx/aurora/$(basename "$_w")"
+    _aurora_count=$((_aurora_count + 1))
+  done
+  [ "$_aurora_count" -gt 0 ] || fail "branding/wallpapers/aurora holds no PNGs"
+
+  # PARSE IT BEFORE INSTALLING IT.
+  #
+  # gnome-control-center skips a malformed background XML silently -- the
+  # wallpapers simply do not appear and nothing says why. This file is also
+  # comment-heavy, and XML forbids a double dash inside a comment, so a plain
+  # "-----" underline is enough to make the whole list invisible. That
+  # happened once already.
+  python3 -c "import sys,xml.dom.minidom; xml.dom.minidom.parse(sys.argv[1])" \
+    "$BRANDING_SRC/wallpapers/aurora/solvionyx-aurora.xml" \
+    || fail "branding/wallpapers/aurora/solvionyx-aurora.xml is not well-formed XML"
+
+  sudo install -d "$CHROOT_DIR/usr/share/gnome-background-properties"
+  copy_unix_file "$BRANDING_SRC/wallpapers/aurora/solvionyx-aurora.xml" \
+    "$CHROOT_DIR/usr/share/gnome-background-properties/00-solvionyx-aurora.xml" 644
+
+  # Remove Debian's own branded wallpapers from the chooser. Only the
+  # debian-* entries: the generic GNOME ones (dune, field, pixels...) carry no
+  # third-party branding and taking them away would be removing choice rather
+  # than removing someone else's logo.
+  sudo rm -f "$CHROOT_DIR/usr/share/gnome-background-properties/debian-"*.xml
+
+  # Every filename the XML names must exist, or Appearance shows a broken
+  # tile. Checked here rather than discovered in a screenshot.
+  #
+  # PARSED, NOT GREPPED. The first version ran
+  #     grep -oE '<filename(-dark)?>[^<]+'
+  # which matched the words "<filename>" and "<filename-dark>" inside the
+  # file's own XML COMMENT explaining the light/dark mechanism, then treated
+  # the prose that followed as paths -- reporting "MISSING is", "MISSING the",
+  # "MISSING light". It would have failed this build on a correct file, which
+  # is the third time in this repo a check has flagged its own documentation.
+  # An XML parser cannot make that mistake.
+  python3 - "$CHROOT_DIR" <<'PYEOF' || fail "the Aurora background XML names files that were not installed"
+import sys, os, xml.etree.ElementTree as ET
+root_dir = sys.argv[1]
+xml_path = os.path.join(root_dir, "usr/share/gnome-background-properties/00-solvionyx-aurora.xml")
+missing = []
+for wp in ET.parse(xml_path).getroot().findall("wallpaper"):
+    for tag in ("filename", "filename-dark"):
+        el = wp.find(tag)
+        if el is not None and el.text:
+            ref = el.text.strip()
+            if not os.path.isfile(os.path.join(root_dir, ref.lstrip("/"))):
+                missing.append(ref)
+if missing:
+    for m in missing:
+        print(f"[BUILD] missing wallpaper: {m}")
+    raise SystemExit(1)
+print("[BUILD] every Aurora wallpaper the XML names is installed")
+PYEOF
+  log "✓ $_aurora_count Aurora wallpapers installed and listed in Appearance"
+else
+  log "✗ WARNING: branding/wallpapers/aurora not found"
+fi
+
 # The greeter needs its own copy with the scrim already burned in. St cannot
 # layer a translucent colour over a background-image on the same actor, and the
 # greeter draws no wallpaper behind .login-dialog -- so the first build showed
@@ -915,6 +1039,59 @@ else
   log "✗ WARNING: $BRANDING_SRC/gtk-theme/Solvionyx-Aurora not found"
 fi
 
+# The greeter and lock-screen backgrounds live BESIDE gnome-shell.css, and the
+# stylesheet references them with a relative url(). St resolves a relative url
+# against the directory of the stylesheet that declared it, which is how every
+# shell theme ships artwork; the previous absolute file:// form put the whole
+# thing at the mercy of St's URI handling and the login screen rendered a flat
+# dark rectangle instead of the Aurora background.
+_SHELL_THEME_DIR="$CHROOT_DIR/usr/share/themes/Solvionyx-Aurora/gnome-shell"
+for _bg in solvionyx-aurora-greeter.png solvionyx-aurora.png; do
+  _bg_src="$BRANDING_SRC/wallpapers/$_bg"
+  [ -f "$_bg_src" ] || fail "Missing shell-theme background: branding/wallpapers/$_bg"
+  sudo install -m 0644 "$_bg_src" "$_SHELL_THEME_DIR/$_bg"
+done
+log "✓ greeter/lock backgrounds installed beside gnome-shell.css"
+
+# WITHOUT THIS THE LOGIN SCREEN IS STOCK GNOME, whatever the theme says.
+#
+# extensionSystem.js decides whether an extension may run in the current
+# session mode with
+#     sessionModes: meta['session-modes'] ? meta['session-modes'] : ['user']
+# and Debian's gnome-shell-extensions ships user-theme's metadata.json with no
+# session-modes key at all. So it defaults to ['user'], the greeter runs mode
+# 'gdm' (parentMode null), and User Themes -- the ONLY supported way to swap
+# gnome-shell's compiled-in stylesheet -- was never enabled there. Every rule
+# written for .login-dialog, the glass panel, the entry and the avatar ring
+# went nowhere, and the login screen kept #lockDialogGroup's stock #2e3436.
+# The solvionyx-greeter extension did load (it declares its own session-modes),
+# which is exactly why the branding appeared on an otherwise stock grey screen.
+#
+# Adding the two modes to that manifest is the whole fix. It is a regular
+# package file rather than a conffile, so a gnome-shell-extensions upgrade
+# would revert it; the cost of that is the greeter reverting to stock chrome,
+# which is cosmetic, and the gate below means the build cannot ship without it.
+_UT_META="$CHROOT_DIR/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com/metadata.json"
+if [ -f "$_UT_META" ]; then
+  if ! grep -q '"session-modes"' "$_UT_META"; then
+    sudo python3 - "$_UT_META" <<'PYEOF'
+import json, sys
+path = sys.argv[1]
+with open(path) as fh:
+    meta = json.load(fh)
+meta["session-modes"] = ["user", "gdm", "unlock-dialog"]
+with open(path, "w") as fh:
+    json.dump(meta, fh, indent=1)
+    fh.write("\n")
+PYEOF
+  fi
+  grep -q '"gdm"' "$_UT_META" ||     fail "user-theme metadata.json still does not allow the gdm session mode -- the login screen would ship unthemed"
+  grep -q '"unlock-dialog"' "$_UT_META" ||     fail "user-theme metadata.json still does not allow the unlock-dialog session mode -- the lock screen would ship unthemed"
+  log "✓ User Themes enabled for gdm + unlock-dialog (login and lock screens)"
+else
+  fail "user-theme extension not installed -- the Aurora shell theme has no way to load"
+fi
+
 if [ -d "$BRANDING_SRC/icon-theme/Solvionyx-Aurora" ]; then
   sudo install -d "$CHROOT_DIR/usr/share/icons/Solvionyx-Aurora"
   sudo cp -a "$BRANDING_SRC/icon-theme/Solvionyx-Aurora/." \
@@ -929,7 +1106,8 @@ fi
 ###############################################################################
 if [ "$EDITION" = "gnome" ]; then
   log "Installing Solvionyx GNOME Shell extensions"
-  for _ext in solvionyx-dashboard@solviony.com solvionyx-greeter@solviony.com; do
+  for _ext in solvionyx-dashboard@solviony.com solvionyx-greeter@solviony.com \
+             solvionyx-desktop@solviony.com; do
     _src="$REPO_ROOT/gnome-extensions/$_ext"
     [ -d "$_src" ] || fail "Missing shell extension: gnome-extensions/$_ext"
     _dst="$CHROOT_DIR/usr/share/gnome-shell/extensions/$_ext"
@@ -1462,8 +1640,335 @@ cat > /etc/dconf/db/local.d/00-solviony-appstream <<EOL
 external-appstream-urls=['https://solviony.com/labs/appstream.xml']
 EOL
 
+# Terminal in Aurora colours.
+#
+# gnome-terminal is GTK3, so the Solvionyx-Aurora GTK theme already reaches
+# its header bar and menus -- but NOT the terminal surface itself. VTE draws
+# that from the profile's own colour keys, and with use-theme-colors=true
+# (the default) it takes GTK's plain background and foreground, which is why
+# the terminal stayed a stock grey-on-white box on an otherwise Aurora
+# desktop.
+#
+# b1dcc9dd-5262-4d8d-a863-c897e6d979b9 is not a value invented here: it is the
+# UUID gnome-terminal's own ProfilesList schema ships as both `list` and
+# `default`, confirmed by reading it back out of this chroot. Writing defaults
+# for it means a fresh user gets Aurora colours and can still change or replace
+# the profile afterwards -- these are dconf DEFAULTS, not locks.
+cat > /etc/dconf/db/local.d/05-solvionyx-terminal <<'EOL'
+[org/gnome/terminal/legacy]
+theme-variant='system'
+default-show-menubar=false
+
+[org/gnome/terminal/legacy/profiles:/:b1dcc9dd-5262-4d8d-a863-c897e6d979b9]
+visible-name='Solvionyx Aurora'
+use-theme-colors=false
+background-color='#061522'
+foreground-color='#E3EDF3'
+bold-color-same-as-fg=true
+cursor-colors-set=true
+cursor-background-color='#10BFFF'
+cursor-foreground-color='#061522'
+highlight-colors-set=true
+highlight-background-color='#2F8FE0'
+highlight-foreground-color='#FFFFFF'
+palette=['#0B1B27', '#E0503A', '#3FC97A', '#E0A23A', '#2F8FE0', '#7505E5', '#10BFFF', '#C7D6E0', '#4A5C68', '#FF7A63', '#6FE3A4', '#FFC46B', '#5FB0F0', '#A46BFF', '#75CEEC', '#F5FAFC']
+cursor-shape='block'
+scrollbar-policy='automatic'
+audible-bell=false
+EOL
+
 dconf update || true
+
+# Let unattended-upgrades apply Solvionyx's own updates. Debian's default
+# Origins-Pattern allows only Debian archives, so without this the timer runs,
+# Debian security updates apply, and Solvionyx updates sit unapplied forever.
+# See branding/apt/51solvionyx-unattended for the full reasoning.
+
+# READ IT BACK. dconf has no schema knowledge: it compiles whatever keyfile it
+# is given, so a mistyped group path -- and the terminal profile path is
+# "profiles:/:<uuid>", which is easy to get wrong -- produces a database full
+# of keys nothing will ever read, with no error anywhere. gsettings DOES know
+# the schemas, so asking it is the only way to find out whether any of this
+# landed.
+_TERM_PROFILE="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:b1dcc9dd-5262-4d8d-a863-c897e6d979b9/"
+_got="$(gsettings get "$_TERM_PROFILE" background-color 2>/dev/null || true)"
+if [ "$_got" != "'#061522'" ]; then
+  echo "[BUILD] FATAL: terminal Aurora colours did not reach dconf (background-color=$_got)"
+  exit 1
+fi
+_got="$(gsettings get org.gnome.shell.extensions.dash-to-dock background-color 2>/dev/null || true)"
+if [ "$_got" != "'#F5FAFC'" ]; then
+  echo "[BUILD] FATAL: dock Aurora colour did not reach dconf (background-color=$_got)"
+  exit 1
+fi
+echo "[BUILD] dconf desktop defaults verified (terminal + dock)"
 EOF
+fi
+
+###############################################################################
+# MAKE THE IMAGE PACKAGE-MANAGED
+###############################################################################
+# WHY THIS BLOCK EXISTS
+# ---------------------
+# Every Solvionyx file installed above was COPIED into the chroot, which means
+# it belongs to no package. Files like that are invisible to apt: `apt upgrade`
+# has nothing to upgrade and GNOME Software has nothing to offer, so the only
+# way to ship a fix was to rebuild the ISO and reinstall the machine.
+#
+# Installing the same content as packages here takes ownership of those exact
+# paths. That -- not any new client code -- is what lets a fix reach an
+# already-installed machine through apt, GNOME Software, or the update agent
+# this image already ships.
+#
+# It runs AFTER the copy blocks on purpose. dpkg overwrites an unowned file
+# without complaint (it refuses only when the file belongs to a DIFFERENT
+# package), so the packages land on top of identical content and the only
+# thing that changes is who owns it. Nothing above had to be rewritten, and a
+# failure here cannot leave the image missing files.
+#
+# It CAN leave it half-configured, which is genuinely dangerous: solvionyx-shell
+# adds a dpkg diversion for User Themes' metadata.json in preinst and writes the
+# replacement in postinst. Unpacked-but-not-configured means the original is
+# diverted away and no replacement exists -- User Themes would fail to load and
+# the desktop would lose its theme everywhere. So the gates below exit 1 rather
+# than warn.
+if ls "$REPO_ROOT/packaging/out/"*.deb >/dev/null 2>&1; then
+  log "Installing Solvionyx components as packages"
+  sudo install -d "$CHROOT_DIR/tmp/solvionyx-pkgs"
+  _SOLVIONYX_PKGS=""
+  for _deb in "$REPO_ROOT/packaging/out/"*.deb; do
+    sudo install -m 0644 "$_deb" "$CHROOT_DIR/tmp/solvionyx-pkgs/$(basename "$_deb")"
+    # name_version_arch.deb -> name. Derived rather than hardcoded so building
+    # a subset (build-packages.sh solvionyx-ai) does not fail verification for
+    # seven packages nobody asked for.
+    _SOLVIONYX_PKGS="$_SOLVIONYX_PKGS $(basename "$_deb" | cut -d_ -f1)"
+  done
+  chroot_sh SOLVIONYX_PKGS="$_SOLVIONYX_PKGS" <<'EOFPKG'
+set -e
+export DEBIAN_FRONTEND=noninteractive
+
+# Record what is on disk at every path the packages are about to own, so the
+# install can be compared against it.
+#
+# WHY THIS GATE EXISTS
+# --------------------
+# The packages are installed ON TOP of files the builder already copied in.
+# When the two disagree, the package silently wins and the difference is
+# invisible -- which is exactly what happened twice while this was being
+# written: the packaged autostart entry had lost X-GNOME-Autostart-Delay and
+# OnlyShowIn, and solvy-tray.desktop was going to land in
+# /usr/share/applications instead of /etc/xdg/autostart, which would have put
+# a NoDisplay entry in the app grid and stopped the tray from ever starting.
+#
+# Neither would have produced an error. Both would have shipped.
+#
+# A path that does not exist beforehand is fine -- that is a genuinely new
+# file. A path whose CONTENT changes means the builder and packaging/ disagree
+# about what Solvionyx ships, and one of them is wrong.
+mkdir -p /tmp/solvionyx-parity
+: > /tmp/solvionyx-parity/before
+for _deb in /tmp/solvionyx-pkgs/*.deb; do
+  dpkg-deb -c "$_deb" | awk '$1 !~ /^d/ { print $NF }' | sed 's|^\./|/|'
+done | sort -u > /tmp/solvionyx-parity/paths
+while IFS= read -r _p; do
+  [ -f "$_p" ] || continue
+  printf '%s  %s\n' "$(md5sum < "$_p" | cut -d' ' -f1)" "$_p" \
+    >> /tmp/solvionyx-parity/before
+done < /tmp/solvionyx-parity/paths
+echo "[BUILD] parity: $(wc -l < /tmp/solvionyx-parity/before) existing file(s) will be taken over by packages"
+
+# --force-confnew: a fresh chroot has no administrator edit to a Solvionyx
+# conffile to preserve, and an open conffile prompt would hang the build.
+dpkg -i --force-confnew /tmp/solvionyx-pkgs/*.deb || {
+  echo "[BUILD] dpkg reported unmet dependencies; resolving with apt"
+  apt-get -y -o Dpkg::Options::=--force-confnew --fix-broken install
+}
+rm -rf /tmp/solvionyx-pkgs
+
+# Compare. Anything whose content changed is a disagreement between the
+# builder's copy blocks and packaging/build-packages.sh.
+_diff=0
+while IFS= read -r _line; do
+  _was="${_line%%  *}"
+  _p="${_line#*  }"
+  [ -f "$_p" ] || { echo "[BUILD] parity: package REMOVED $_p"; _diff=1; continue; }
+  _now="$(md5sum < "$_p" | cut -d' ' -f1)"
+  if [ "$_was" != "$_now" ]; then
+    echo "[BUILD] parity: CONTENT DIFFERS $_p"
+    echo "[BUILD]         builder wrote md5 $_was"
+    echo "[BUILD]         package  wrote md5 $_now"
+    _diff=1
+  fi
+done < /tmp/solvionyx-parity/before
+rm -rf /tmp/solvionyx-parity
+if [ "$_diff" -ne 0 ]; then
+  echo "[BUILD] FATAL: builder_v6_ultra.sh and packaging/build-packages.sh disagree"
+  echo "[BUILD]        about what Solvionyx ships. The package silently wins at"
+  echo "[BUILD]        install time, so this is a shipped regression, not a warning."
+  echo "[BUILD]        Make the two agree (the package is the source of truth)."
+  exit 1
+fi
+echo "[BUILD] parity: builder and packages agree on every shared file"
+
+# Every package must be "ii" -- installed AND configured, not merely unpacked.
+_bad=0
+for _p in $SOLVIONYX_PKGS; do
+  _st="$(dpkg-query -W -f='${db:Status-Abbrev}' "$_p" 2>/dev/null | tr -d ' ')"
+  if [ "$_st" != "ii" ]; then
+    echo "[BUILD] FATAL: $_p is '$_st', not 'ii' (installed and configured)"
+    _bad=1
+  fi
+done
+[ "$_bad" -eq 0 ] || exit 1
+
+# The diversion specifically: a diverted-away original with no replacement is
+# the one way this block could make the desktop worse than not running at all.
+_UT=/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com/metadata.json
+[ -s "$_UT" ] || {
+  echo "[BUILD] FATAL: User Themes metadata.json is missing -- the diversion left nothing behind"
+  exit 1; }
+grep -q '"gdm"' "$_UT" || {
+  echo "[BUILD] FATAL: User Themes metadata.json has no gdm session mode -- the login screen would be unthemed"
+  exit 1; }
+grep -q '"unlock-dialog"' "$_UT" || {
+  echo "[BUILD] FATAL: User Themes metadata.json has no unlock-dialog session mode"
+  exit 1; }
+
+# The apt source is what turns all of the above into something upgradable.
+# Signed-By scopes its key to this repository alone; a key in apt's global
+# trusted set could vouch for Debian's archive too.
+[ -f /etc/apt/sources.list.d/solvionyx.sources ] || {
+  echo "[BUILD] FATAL: no /etc/apt/sources.list.d/solvionyx.sources -- this image"
+  echo "[BUILD]        could never receive a Solvionyx update."
+  exit 1; }
+
+# An apt source whose Release file 404s is not inert: apt treats it as an
+# error, so EVERY apt-get update on the machine fails. That broke this build
+# once, at the unrelated i386/Wine step, and would have shown the user a
+# permanent red error in Software Updates. build-packages.sh probes the URL and
+# ships the source disabled when the repository is not answering yet, so say
+# plainly which state this image is in rather than leaving it to be discovered.
+if grep -q '^Enabled: no' /etc/apt/sources.list.d/solvionyx.sources; then
+  echo "[BUILD] NOTE: the Solvionyx apt source is DISABLED in this image."
+  echo "[BUILD]       The repository was not answering when the packages were built."
+  echo "[BUILD]       Publish it (packaging/publish-repo.sh), rebuild"
+  echo "[BUILD]       solvionyx-keyring, and updates turn on with no other change."
+else
+  echo "[BUILD] The Solvionyx apt source is enabled -- this image can be updated."
+fi
+
+echo "[BUILD] Solvionyx components are dpkg-owned:"
+for _p in $SOLVIONYX_PKGS; do
+  echo "    $_p $(dpkg-query -W -f='${Version}' "$_p")"
+done
+echo "[BUILD] Solvionyx repository wired in:"
+sed 's/^/    /' /etc/apt/sources.list.d/solvionyx.sources
+EOFPKG
+else
+  # Not fatal. An image without this is exactly what every image before it was:
+  # updatable for Debian's packages, not for Solvionyx's own. Saying so beats
+  # failing a 45-minute build over a missing optional artefact.
+  log "✗ NOTE: packaging/out/ holds no .deb files -- this image will NOT receive"
+  log "        Solvionyx updates through Software Updates."
+  log "        Build them with: bash packaging/build-packages.sh"
+fi
+
+###############################################################################
+# SOLVIONYX FILES
+###############################################################################
+# A real GTK 3 file manager, for the same reason the App Store is a real
+# application: Nautilus is libadwaita and ignores GTK themes outright.
+# Recolouring (gtk-4.0/gtk.css) reaches its colours but not its layout, and
+# the sidebar rail, folder tiles and recents table in the design are layout.
+#
+# Browsing, opening, search, new folder, rename and trash all go through Gio,
+# the same layer Nautilus uses. It never deletes -- Gio.File.trash() is the
+# only removal path -- and it holds no route to root.
+if [ -d "$REPO_ROOT/solvionyx-files" ] && [ "$EDITION" = "gnome" ]; then
+  log "Installing Solvionyx Files"
+  sudo install -d "$CHROOT_DIR/usr/share/solvionyx/files"
+  copy_unix_file "$REPO_ROOT/solvionyx-files/solvionyx-files.py" \
+    "$CHROOT_DIR/usr/share/solvionyx/files/solvionyx-files.py" 755
+  copy_unix_file "$REPO_ROOT/solvionyx-files/solvionyx-files.css" \
+    "$CHROOT_DIR/usr/share/solvionyx/files/solvionyx-files.css" 644
+  copy_unix_file "$REPO_ROOT/solvionyx-files/solvionyx-files.desktop" \
+    "$CHROOT_DIR/usr/share/applications/solvionyx-files.desktop" 644
+
+  chroot_sh <<'EOF'
+set -e
+python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())"   /usr/share/solvionyx/files/solvionyx-files.py
+
+# It must never be able to destroy data or reach for root. Quoted argv
+# entries, not bare words -- grepping for the word alone flags the file's own
+# comments, which is how a check ends up failing on correct code.
+if grep -qE "["']sudo["']|["']pkexec["']" /usr/share/solvionyx/files/solvionyx-files.py; then
+  echo "[BUILD] FATAL: Files invokes sudo/pkexec"; exit 1
+fi
+if grep -qE "\.delete\(" /usr/share/solvionyx/files/solvionyx-files.py; then
+  echo "[BUILD] FATAL: Files calls Gio.File.delete() -- removal must be trash() only"; exit 1
+fi
+echo "[BUILD] Files: no privilege escalation, no permanent deletion"
+
+# It claims to handle inode/directory, so make it the default handler rather
+# than leaving two file managers fighting over folder clicks.
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+EOF
+  log "✓ Solvionyx Files installed"
+fi
+
+###############################################################################
+# SOLVIONYX APP STORE
+###############################################################################
+# A real GTK 3 application, not a reskin of GNOME Software.
+#
+# GNOME Software is libadwaita, and libadwaita compiles its stylesheet into
+# the binary and ignores GTK themes entirely (CLAUDE.md, platform
+# constraints). The Aurora storefront cannot be reached by theming it, so it
+# is its own app: AppStream for the catalogue, PackageKit for installs --
+# which raises its own polkit prompt, so the store never runs as root.
+if [ -d "$REPO_ROOT/solviony-store" ] && [ "$EDITION" = "gnome" ]; then
+  log "Installing the Solvionyx App Store"
+  sudo install -d "$CHROOT_DIR/usr/share/solvionyx/store"
+  sudo install -d "$CHROOT_DIR/usr/lib/solvionyx/solviony-store"
+
+  copy_unix_file "$REPO_ROOT/solviony-store/solvionyx-store.py" \
+    "$CHROOT_DIR/usr/share/solvionyx/store/solvionyx-store.py" 755
+  copy_unix_file "$REPO_ROOT/solviony-store/solvionyx-store.css" \
+    "$CHROOT_DIR/usr/share/solvionyx/store/solvionyx-store.css" 644
+  copy_unix_file "$REPO_ROOT/solviony-store/store_backend.py" \
+    "$CHROOT_DIR/usr/lib/solvionyx/solviony-store/store_backend.py" 755
+  copy_unix_file "$REPO_ROOT/solviony-store/solvionyx-store.desktop" \
+    "$CHROOT_DIR/usr/share/applications/solvionyx-store.desktop" 644
+
+  # The launcher's Icon= must resolve or the app grid shows a blank tile.
+  if [ -f "$BRANDING_SRC/logo/solvionyx-logo.png" ]; then
+    for _sz in 48 64 128 256; do
+      sudo install -d "$CHROOT_DIR/usr/share/icons/hicolor/${_sz}x${_sz}/apps"
+      sudo install -m 0644 "$BRANDING_SRC/logo/solvionyx-logo.png" \
+        "$CHROOT_DIR/usr/share/icons/hicolor/${_sz}x${_sz}/apps/solvionyx-store.png"
+    done
+  fi
+
+  chroot_sh <<'EOF'
+set -e
+python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())"   /usr/share/solvionyx/store/solvionyx-store.py
+python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())"   /usr/lib/solvionyx/solviony-store/store_backend.py
+# The backend is what the UI is useless without, and it is the half that
+# talks to apt and AppStream. Run it for real rather than trusting that it
+# parses: a catalogue call that errors here would ship a store that opens
+# to an error line.
+out="$(python3 /usr/lib/solvionyx/solviony-store/store_backend.py category graphics)"
+printf '%s' "$out" | python3 -c "
+import json,sys
+d = json.load(sys.stdin)
+if d.get('error'): print('[BUILD] FATAL: store backend errored:', d['error']); raise SystemExit(1)
+n = len(d.get('apps', []))
+if n == 0: print('[BUILD] FATAL: store backend returned an empty category'); raise SystemExit(1)
+print(f'[BUILD] store backend OK ({n} apps in Graphics)')
+"
+gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+EOF
+  log "✓ Solvionyx App Store installed"
 fi
 
 ###############################################################################
@@ -1537,6 +2042,48 @@ done
 # pattern in this repo to follow (checked), so this is standard systemd
 # practice for "enabled by default for every user", not an invented one.
 sudo chroot "$CHROOT_DIR" systemctl --global enable solviony-id-agent.service 2>&1 || true
+
+# First-run sign-in step, invoked by solvionyx-firstboot.sh between
+# gnome-initial-setup and the Welcome screen. It is the same SignInDialog and
+# the same Session everything else uses -- only its position in the sequence
+# is new -- and it exits immediately when the user is already signed in, so
+# nobody is asked twice.
+sudo install -d "$CHROOT_DIR/usr/libexec"
+copy_unix_file "$REPO_ROOT/installer-scripts/solvionyx-firstrun-signin" \
+  "$CHROOT_DIR/usr/libexec/solvionyx-firstrun-signin" 755
+[ -f "$CHROOT_DIR/usr/lib/solvionyx/solviony_id/firstrun.py" ] || \
+  fail "solviony_id/firstrun.py did not reach the chroot"
+
+# A launcher in the app grid.
+#
+# Solviony Cloud CANNOT be added to Settings > Online Accounts: GNOME Online
+# Accounts compiles its providers into libgoa-backend-1.0.so -- nine of them,
+# counted in the shipped library -- and offers no plugin or config directory
+# for a distribution to register a tenth. Adding one means patching and
+# rebuilding gnome-online-accounts for every Debian point release.
+#
+# So sign-in gets its own launcher instead of living only inside Welcome,
+# where somebody who skipped first boot would never find it again.
+copy_unix_file "$REPO_ROOT/solviony_id/solviony-id.desktop" \
+  "$CHROOT_DIR/usr/share/applications/solviony-id.desktop" 644
+
+# The launcher's own icon. Installed into hicolor at every size the source
+# provides, so the app grid, the dash and a notification each pick the size
+# they want instead of scaling one bitmap badly.
+if [ -d "$BRANDING_SRC/solviony-id/icons" ]; then
+  _sid_icons=0
+  for _d in "$BRANDING_SRC/solviony-id/icons"/*x*; do
+    [ -d "$_d" ] || continue
+    _sz="$(basename "$_d")"
+    [ -f "$_d/solviony-id.png" ] || continue
+    sudo install -d "$CHROOT_DIR/usr/share/icons/hicolor/$_sz/apps"
+    sudo install -m 0644 "$_d/solviony-id.png" \
+      "$CHROOT_DIR/usr/share/icons/hicolor/$_sz/apps/solviony-id.png"
+    _sid_icons=$((_sid_icons + 1))
+  done
+  [ "$_sid_icons" -gt 0 ] || fail "branding/solviony-id/icons has no <size>x<size>/solviony-id.png"
+  log "✓ Solviony ID icon installed ($_sid_icons sizes)"
+fi
 log "✓ Solviony ID installed"
 
 ###############################################################################
@@ -1649,7 +2196,8 @@ sudo chroot "$CHROOT_DIR" /bin/bash -c "
   python3 -m venv --system-site-packages /opt/solvionyx-ai/voice-venv &&
   /opt/solvionyx-ai/voice-venv/bin/pip install --quiet --no-deps \
     'openwakeword==0.4.0' onnxruntime numpy tqdm &&
-  /opt/solvionyx-ai/voice-venv/bin/pip install --quiet vosk
+  /opt/solvionyx-ai/voice-venv/bin/pip install --quiet vosk &&
+  /opt/solvionyx-ai/voice-venv/bin/pip install --quiet pyttsx3
 " 2>&1 || fail "voice-agent venv setup failed"
 
 # Real, verified finding: openwakeword's own __init__.py unconditionally

@@ -1,0 +1,15 @@
+#!/bin/bash
+# The Solviony ID step of first boot.
+#
+# Runs from solvionyx-firstboot.sh, immediately after gnome-initial-setup
+# (whose last page is "Connect Your Online Accounts") and before the Welcome
+# screen. See solviony_id/firstrun.py for why it is a separate step rather
+# than a fourth row on that GNOME page: Online Accounts providers are C
+# classes compiled into libgoa-backend, with no registration mechanism a
+# distribution can use.
+#
+# Exits 0 whatever happens. Declining to sign in is a normal outcome, and an
+# optional step must never be able to stop the rest of first boot.
+exec /usr/bin/python3 -c \
+  'import sys; sys.path.insert(0, "/usr/lib/solvionyx"); from solviony_id.firstrun import main; raise SystemExit(main())' \
+  "$@"

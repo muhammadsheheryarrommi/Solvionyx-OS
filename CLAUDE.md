@@ -998,3 +998,1093 @@ Three harnesses, all runnable without booting:
   `Gtk.Application.run()` and counts *mapped* widgets. It must drive the real
   activation path: an earlier harness called `show_all()` itself and so passed
   while the shipped app rendered an empty window.
+
+---
+
+## The login screen was never themed (found and fixed 2026-09-15)
+
+For weeks the greeter showed Solvionyx branding on a stock GNOME grey
+background, and every rule written for `.login-dialog`, the glass panel, the
+password entry and the avatar ring did nothing. The CSS was fine. It was never
+loaded.
+
+**`gnome-shell/ui/extensionSystem.js`:**
+
+```js
+sessionModes: meta['session-modes'] ? meta['session-modes'] : ['user'],
+```
+
+and `_extensionSupportsSessionMode()` enables an extension only in a mode its
+manifest names. Debian's `gnome-shell-extensions` ships **User Themes with no
+`session-modes` key at all** — so it defaults to `['user']`, is never enabled
+in the greeter's `gdm` mode, and User Themes is the *only* supported way to
+replace gnome-shell's compiled-in stylesheet. The greeter therefore kept
+`#lockDialogGroup`'s stock `#2e3436` plus `noise-texture.png`.
+
+`solvionyx-greeter` *did* load, because it declares its own session-modes —
+which is exactly why the branding appeared on an otherwise untouched screen
+and made the theme look like it was working.
+
+Two further facts, both extracted from the real `libgnome-shell.so` rather
+than assumed:
+
+- **`layout.js`'s `_updateBackgrounds()` returns early on
+  `Main.sessionMode.isGreeter`.** The greeter creates no `BackgroundManager`
+  at all, and `gdm/loginDialog.js` contains the string "background" zero
+  times. So `org.gnome.desktop.background` in the gdm dconf profile cannot
+  reach the login screen: the wallpaper **must** come from CSS on
+  `.login-dialog`.
+- **Use a relative `url()` in shell CSS.** St resolves it against the
+  directory of the stylesheet that declared it, which is how every shell theme
+  ships artwork. The absolute `file:///usr/share/backgrounds/...` form left the
+  greeter rendering a flat dark rectangle. The backgrounds are now installed
+  beside `gnome-shell.css` and `test_iso.sh` resolves every `url()` it finds.
+
+The fix is a `dpkg-divert` of User Themes' `metadata.json` (in
+`solvionyx-shell`'s maintainer scripts) adding `["user", "gdm",
+"unlock-dialog"]`. A diversion, not an in-place edit: a diversion survives
+`gnome-shell-extensions` being upgraded and is undone on removal.
+
+## Solvy's "Service not running" was a race, not a failure
+
+`ai_service.py`'s `main()` probed the network for **up to 30 seconds before
+binding its socket**. Every Solvy front end decides the service is alive by
+connecting to that socket, and `solvy_endpoint.ensure_running()` allowed ~6
+seconds. A service sitting in that loop is, from outside, indistinguishable
+from one that failed to start.
+
+Measured: **33.73 s** to first answer pre-fix, **0.16 s** after moving the bind
+ahead of the probe. `solviony-ai/test_service_bind.py` reproduces it by
+pointing `NETWORK_CHECK_URL` at 203.0.113.0/24 (RFC 5737 TEST-NET-3,
+guaranteed unroutable) so the probe is slow on any machine, not just one with
+broken DNS.
+
+Related: `AIService.__init__` runs at import time and read the user's keyring
+(libsecret over the session bus) to decide whether Solviony ID was available.
+At the moment a user unit reaches `default.target`, gnome-keyring may not be
+up, and a D-Bus call to a starting service *blocks* rather than failing — a
+hang on the startup path that no `try/except` catches. That probe is now on a
+background thread.
+
+## Updates ship as packages now (2026-09-15)
+
+`packaging/` builds eight `.deb`s and a signed APT repo. See
+`packaging/README.md`. The important part in one line:
+
+> The update mechanism was never missing. The packages were.
+
+`builder_v6_ultra.sh` installs those packages into the chroot **after** its
+existing copy blocks, so dpkg takes ownership of paths that were already
+correct, and a failure there cannot leave the image missing files. It **can**
+leave it half-configured — an unpacked-but-unconfigured `solvionyx-shell`
+means User Themes' `metadata.json` is diverted away with no replacement — so
+those gates `exit 1` rather than warn.
+
+**The repo signing key never lives in this repository.** `publish-repo.sh`
+keeps the secret half in `$SOLVIONYX_REPO_GNUPGHOME` and exports only the
+public keyring into `packaging/keys/`, refusing to write a file whose first
+OpenPGP packet is a secret-key packet. Same rule as Hard Rule 1.
+
+## Two operational mistakes worth not repeating
+
+- **Never `pkill -f <string>` when that string is in your own command line.**
+  `pkill -f builder_v6_ultra` from an `ssh ... 'bash -c "... builder_v6_ultra ..."'`
+  kills the ssh session too, so you cannot tell whether the target died. Kill
+  by PID.
+- **Never hand-`umount -l` a builder's chroot mounts.** Lazily detaching
+  `$CHROOT/dev` while `dev/pts` and `dev/shm` are still mounted under it leaves
+  `rm -rf "$BUILD_DIR"` unable to finish, the next bootstrap lands in a
+  half-deleted tree, and the build dies with `/dev/null: No such file or
+  directory` deep inside package installation. Let `umount_chroot_fs` do it,
+  or `umount -R` then verify `mount | grep solvionyx_build` is empty before
+  removing anything.
+
+---
+
+## Solviony Cloud auth has never worked (found 2026-09-15)
+
+`personal_access_tokens` does not exist in the `solviony_cloud` database.
+Sanctum's migration was never published into `database/migrations`, and
+`migrate:status` reports nothing pending because the package's own copy is not
+being loaded. `Schema::hasTable('personal_access_tokens')` returns **false**.
+
+Every route behind `auth:sanctum` on `cloud.solviony.com` depends on that
+table — Drive, Files, Folders, Mail, Sync, Notifications, `/api/user` — and so
+does `POST /api/auth/device-token`, whose `$user->createToken(...)` writes to
+it. That is the endpoint Solvionyx OS calls to exchange a Solviony ID token
+for a Cloud token.
+
+**So no Solvionyx machine has ever successfully talked to Cloud, and none
+could have.** Solvy reporting "cloud unavailable" was never about the missing
+`/api/ai/chat` endpoint; the authentication underneath it was broken the whole
+time. Anything that assumed the Cloud integration was merely unfinished rather
+than non-functional should be re-checked against that.
+
+Fix and verification: `docs/server-fixes/cloud-ai-chat/README.md`. One
+migration, run with an explicit `--path` so it cannot pull in unrelated
+pending migrations.
+
+**How it was found, because the method generalises:** probe a protected route
+with a deliberately INVALID token and check the status code. A bad token must
+produce 401. It produced 500, and so did a pre-existing route, which
+immediately separated "my new code is wrong" from "this application is
+broken". Testing only the unauthenticated path (401, correct) and the happy
+path (needs credentials nobody had) would have found nothing.
+
+## Two API-checking mistakes to avoid on solviony.com
+
+- **Always send `Accept` and `Content-Type`.** A header-less `curl -X POST`
+  trips the WAF and returns 403, or hangs. That is what produced the false
+  claim that `/api/ai/chat` "hangs for 45 seconds" — with real headers it
+  returned 404 in 0.4s. `docs/integration-guide.md` already recorded this for
+  the Labs purchase endpoint; it applies to every endpoint on this host.
+- **Allow 60-90 seconds, not 30.** This origin is erratic: an error page took
+  14.9s, a product page 50.2s, `apt` fetched 4.7 kB in 46s. A short cap
+  reports a working service as HTTP 000, which is indistinguishable from an
+  outage. A 15s probe in `packaging/build-packages.sh` declared the live apt
+  repository dead and shipped a disabled source because of exactly this.
+
+---
+
+## Solvy's "Service not running" was a keyring deadlock (found 2026-09-15)
+
+Survived three ISO builds because **the files on disk were correct**. The
+fault existed only at runtime, and only on a machine whose login keyring had
+never been initialised. Every inspection of the mounted image found nothing,
+correctly.
+
+Found in two minutes once there was SSH into a running install, with
+`faulthandler.register(signal.SIGUSR1)` and a stack dump:
+
+```
+do_POST -> refresh_providers -> Session.token()
+  -> keyring_store._collection -> secretstorage.get_default_collection
+  -> create_collection -> exec_prompt -> select()      [forever]
+```
+
+`secretstorage.get_default_collection()` **creates** the collection when it
+does not exist, and creating one raises a D-Bus **prompt** — a dialog for a
+human to click. A background service never shows one, so it waited forever.
+`http.server` is **single-threaded**, so that one prompt wedged every request
+the service would ever receive. The service was healthy throughout: socket
+bound, "Service ready" logged, `is_running()` returning True. Only the replies
+never came.
+
+Two fixes, both needed:
+
+- `solviony_id/keyring_store.py` — read paths use `get_any_collection()`,
+  which returns an existing collection or raises and **never creates**.
+  `collection.unlock()` is skipped on the read path because that is a prompt
+  too. Only `save()`, reached solely from an interactive sign-in, may create.
+- `solviony-ai/ai_service.py` — the provider probe runs on a background thread
+  behind a non-blocking lock; handlers read a cached answer. No request can
+  wait on the Secret Service regardless of how slow it gets.
+
+**Never call into libsecret from a request handler, a constructor, or
+anything a service's startup path waits on.**
+
+## The lock screen is not GDM
+
+The login screen is GDM's own gnome-shell (session mode `gdm`, reading
+`/etc/dconf/db/gdm.d/`). The **lock** screen is the logged-in user's shell in
+mode `unlock-dialog`, reading the **user session's** `enabled-extensions`.
+
+With `solvionyx-greeter` enabled only in the GDM profile, the lock screen got
+the Aurora theme (user-theme is in both lists) and none of the branding. It is
+now in both. It cannot leak onto the desktop: its metadata declares
+`"session-modes": ["gdm", "unlock-dialog"]` and `user` is absent, so
+gnome-shell reports `State: INITIALIZED` on the desktop and enables it only
+when the screen locks.
+
+## libadwaita: cannot be themed, CAN be recoloured
+
+Verified on a running install — `gtk-theme` was `Solvionyx-Aurora` and
+Nautilus, Settings, Software, Text Editor and Calculator were all still stock.
+That is the whole of "the theme did not reach everywhere". Nothing was
+misconfigured.
+
+libadwaita draws from NAMED COLOURS and loads the user stylesheet after its
+own, so redefining `window_bg_color`, `accent_bg_color`, `headerbar_bg_color`
+and friends restyles the application. `branding/gtk-theme/gtk-4.0/gtk.css`
+does exactly that.
+
+It buys **colour, not layout**. Rounded corners, spacing and widget shapes
+stay as libadwaita draws them. Matching a concept mockup means writing the
+application — which is why `solviony-store/` and `solvionyx-files/` exist.
+
+Installed **per user**: GTK 4 reads only `$XDG_CONFIG_HOME/gtk-4.0/gtk.css`
+and honours no system-wide equivalent. `/etc/skel` covers future accounts;
+`solvionyx-theme`'s postinst seeds existing homes and never overwrites a file
+already there.
+
+## Two new applications
+
+- `solviony-store/` — App Store. AppStream for the catalogue, PackageKit for
+  installs (which raises its own polkit prompt, so the store never runs as
+  root). Backend runs as a SUBPROCESS: PackageKitGlib dispatches async
+  completions onto the GLib context that owned its D-Bus connection, and
+  in-process from a GUI it never returns.
+- `solvionyx-files/` — file manager. Gio for everything. **`trash()` only,
+  never `delete()`** — the build fails if `.delete(` appears — and no
+  privilege escalation, also gated. Directory listing runs on a worker thread
+  with a generation token so a slow earlier listing cannot overwrite a newer
+  one.
+
+## Checks must match calls, not words
+
+Two build gates written this session flagged their own source comments:
+
+- a `\bsudo\b` grep matched the store backend's docstring "Never sudo and
+  never a shell";
+- a `https://...solviony.com` link checker matched dead URLs quoted in
+  comments documenting why they were replaced.
+
+Both would have failed the build on correct code — the same way the extension
+linter once did. Match a **quoted argv entry** (`"sudo"`) rather than a bare
+word, and write documentation URLs without the scheme.
+
+## A sign-in that succeeds and is forgotten (found 2026-09-15)
+
+Three device-flow sign-ins. Three access tokens issued by the server, none
+revoked. `solviony-id status` reported not signed in every time, and Solvy
+reported `configured: False`. Nothing logged an error, because from every
+component's point of view nothing failed.
+
+**The Secret Service always offers a collection at
+`/org/freedesktop/secrets/collection/session`, and it is not a keyring.** It
+is in-memory scratch space for the lifetime of the daemon. It is unlocked,
+it accepts writes, it reads back correctly, and it is discarded at logout.
+
+`secretstorage.get_any_collection()` tries the default alias, then the
+session collection, then the first of `get_all_collections()`. On a machine
+whose on-disk keyring failed to unlock, **the session collection is the only
+candidate**, so the "never prompt, never create" read path that fixed the
+earlier deadlock landed straight on ephemeral storage and called it success.
+
+Why the keyring failed to unlock, on this install specifically:
+
+```
+gnome-keyring-daemon: couldn't initialize slot with master password:
+                      The password or PIN is incorrect
+```
+
+`login.keyring` was created 18:46. `/etc/shadow` was rewritten at 19:43,
+while `/etc/shadow-` still carried the 18:05 install-time content. The
+account password was changed an hour after the keyring was keyed to the old
+one, by a route that bypassed PAM — `usermod`, `chpasswd` and direct
+`/etc/shadow` edits all do — and nothing re-keys the keyring afterwards.
+**This is not shipped**: `/etc/skel` contains no keyrings, and a normal
+install keys the keyring to the installer-set password on first login.
+
+Fixes, in `solviony_id/`:
+
+- `keyring_store._is_ephemeral()` identifies the session collection by
+  object path. `save()` refuses it outright rather than writing a token that
+  evaporates.
+- `save()` reads back through the ordinary `load()` path afterwards. **A
+  write the read path cannot find is a failed write**, whatever the daemon
+  reported.
+- `_durable_collections()` probes `aliases/default` and `collection/login`
+  by path instead of trusting `get_all_collections()`, which raised
+  `ItemNotFoundException` outright here — one unopenable entry in the
+  service's `Collections` property loses the whole enumeration.
+- `can_store()` and `status()`'s new `durable_storage` field answer the
+  question `secure_storage` never did: not "can I read the keyring" but
+  "will a write survive logout".
+- `complete_login()` returns `error="storage"`, not `"error"`. The sign-in
+  genuinely succeeded; only remembering it failed, and both sign-in UIs now
+  say so and name the fix.
+- **`solviony-id doctor`** prints the collection table, the verdict and the
+  repair. `--repair` renames an unusable `login.keyring` aside — never
+  deletes it — so PAM creates a fresh one at next login.
+
+Five regression tests in `test_device_flow.py`; three of them fail against a
+reconstructed pre-fix control.
+
+**The general rule: storage that accepts a write is not storage that kept
+it.** Anything holding a credential across a reboot has to prove durability,
+not availability.
+
+### Renaming a keyring under a live daemon does nothing (2026-09-15, same day)
+
+The first `--repair` appeared to work — it renamed `login.keyring` to
+`login.keyring.unusable-*` and reported success — and changed nothing.
+gnome-keyring-daemon still held that keyring in memory and wrote it straight
+back, producing a **new** `login.keyring` within the same second, keyed to
+the same password nobody has. The D-Bus service still listed
+`/org/freedesktop/secrets/collection/login`, still unopenable.
+
+`repair()` now refuses while `$XDG_RUNTIME_DIR/keyring/control` exists, and
+re-checks after the rename in case a daemon went undetected. It offers the
+two routes that actually work: change the Login keyring's password in
+seahorse using the **old** password (keeps everything), or run the repair
+from a text console with the desktop logged out.
+
+**The daemon's liveness marker is its control socket, not `pgrep`.** On this
+install `ps` showed no command at all for the process that owned
+`org.freedesktop.secrets`.
+
+## St's `width` is the CONTENT box (found 2026-09-15)
+
+The fourth desktop tile hung outside the greeting panel's scrim in every
+screenshot. The stylesheet looked correct and its own comment said so:
+
+    /* Four equal tiles plus the 12px gaps fit the 522px column exactly. */
+    width: 114px;
+
+They do not. **St adds padding and border on top of a declared `width`**,
+the opposite of the `box-sizing: border-box` habit. A tile declared 114px
+with `padding: 14px` and `border: 1px` occupies **144px**, so four of them
+plus three 12px gaps need 612px inside a 522px column — 90px of overflow.
+St clips nothing and logs nothing. The only symptom is the screenshot.
+
+Confirmed rather than assumed: the VM runs 1280x800, and measuring the
+panel and the clock card against a screenshot of it gives a consistent
+scale only under the content-box reading (~1.56, matching 2000/1280) and an
+inconsistent one under border-box.
+
+Correct arithmetic, and what now ships: column content 500px; ask bar
+`470 + 28 + 2 = 500`; tiles `4 x (86 + 28 + 2) + 3 x 12 = 500`. Tile text
+was measured with Pango on the real session at the real font — the widest
+subtitle, "Get things done", is 76px in Cantarell 11px, so 86px leaves 10px
+before anything wraps.
+
+**`build/check_st_box_widths.py`** does this arithmetic at build time and
+`pkg_solvionyx_shell` fails on it. It earned its place immediately: the
+first attempt at the fix used 88px, remembered the padding, forgot the
+border, and overflowed by 8px. The gate caught it before it shipped.
+
+Two things that made the checker itself wrong at first, both worth knowing
+for any regex over these stylesheets:
+
+- **A selector is declared more than once here** — the original rule, then a
+  later revision with a dated comment. Reading only the first match found no
+  `width` at all and passed silently.
+- **`re.MULTILINE` is not optional.** Anchoring on `(?:^|;)` without it means
+  `^` is the start of the whole block, so every declaration that follows a
+  comment is invisible — which, in a stylesheet this heavily annotated, is
+  most of them.
+
+## Two keyring daemons race, and PAM does not always win (found 2026-09-15)
+
+After the stale keyring was cleared and PAM created a fresh one, storage
+still would not persist. The journal, filtered to the login in question:
+
+```
+23:03:30  gnome-keyring-daemon[41184]   (socket-activated, no password)
+23:03:45  gkr-pam: unlocked login keyring
+23:03:46  gnome-keyring-daemon[41784]: another secret service is running
+```
+
+Zero `master password` errors — the keyring was fine. **The daemon holding
+the unlocked keyring was not the daemon serving D-Bus.** `41184` owned
+`org.freedesktop.secrets`, having started fifteen seconds before login, and
+PAM's daemon backed off.
+
+Debian starts gnome-keyring **two ways at once**: `pam_gnome_keyring.so`
+(auth, plus `session ... auto_start` in `/etc/pam.d/gdm-password`) and the
+systemd user units, enabled through `/etc/systemd/user/sockets.target.wants/`
+and `graphical-session-pre.target.wants/`. **Only PAM has the login
+password.** A systemd-started daemon can never unlock anything. Whichever
+claims the bus name first wins, and `gnome-keyring-daemon.socket` is
+`WantedBy=sockets.target`, so it fires as soon as the user's systemd manager
+exists — which an SSH or console session is enough to cause.
+
+The consequence is precisely the symptom this file already documents one
+section above: no `login` collection, the `default` alias pointing at a
+locked keyring, and every write landing in the in-memory `session`
+collection. **The same visible failure, a completely different cause** —
+which is why the first diagnosis (a password changed outside PAM) was
+correct about this machine and still did not fix it.
+
+`solvionyx-defaults`' postinst now masks both units (`ln -sf /dev/null
+/etc/systemd/user/<unit>`, what `systemctl --global mask` writes), and its
+postrm removes the mask — but only when the path is still a symlink to
+/dev/null, never an administrator's own file. Safe because both units are
+`WantedBy` only; nothing is `RequiredBy` them, so `graphical-session-pre`
+does not fail without them.
+
+`solviony-id doctor` reports `keyring units masked` and checks it **before**
+the stale-password case, because masking loses nothing and renaming a
+keyring does.
+
+### Never prompt past a keyring that is already open (2026-09-15)
+
+With the daemon race fixed, `doctor` reported the healthy state plus one
+leftover: `default present, locked`, `login present, unlocked`. A stale
+locked keyring sat on the default alias with the real, working one behind it.
+
+`_collection(create=True)` walked the list and unlocked as it went, so it
+would have hit the locked keyring first and raised an unlock **prompt** —
+for a keyring nobody needed and nobody had the password for — before ever
+reaching the unlocked one. Now it makes two passes: take any already-unlocked
+durable collection first; only then consider unlocking one. Pinned by a test
+that fails against the interleaved order.
+
+**Ordering a list of candidates by preference is not the same as ordering the
+expensive operations you perform on them.** The cheap, silent check belongs
+in its own pass.
+
+## "Takes forever requesting a sign in code" (found 2026-09-15)
+
+Measured, not guessed. Three consecutive real `request_device_code()` calls
+from the VM:
+
+```
+run 1: 35.83s      run 2: 4.75s      run 3: 0.80s
+```
+
+and curl of the same endpoint peaked at **44.14s**, with DNS at 4ms, TCP
+connect 50ms and TLS 110ms on every one. **It is solviony.com's PHP-FPM cold
+start, not the network.** The origin goes cold again within minutes, so the
+first sign-in attempt any real user makes is the slow one.
+
+Two client-side defects that turned a slow server into a broken feature:
+
+- **`DEVICE_CODE_TIMEOUT_SECONDS` was 45, against a measured 44.14s.** Not a
+  timeout — a coin toss, and losing it fails the whole sign-in with "Could
+  not reach Solviony ID" on a server that was about to answer. Now 90, the
+  top of the 60-90s range this file already prescribes for this origin. The
+  old comment claiming "0.4 to 9.1 seconds" was measured on a warm origin
+  and was wrong about the only case that matters.
+- **`qt_widgets` called `begin_login()` ON THE GUI THREAD.** The first-boot
+  wizard froze solid for 36-44 seconds: no repaint, no way to tell a slow
+  server from a hung application. Now a `_CodeWorker(QThread)`, the same
+  shape as the `_LoginWorker` that was already there for polling.
+
+Both UIs now show `device_flow.SLOW_REQUEST_HINT` after 8 seconds, so a long
+wait reads as progress. Verified headless with `begin_login()` forced to
+sleep:
+
+```
+  1.0s  Requesting a sign-in code...
+  8.8s  Still waiting for Solviony ID. The first request after a quiet...
+ 46.8s  CODE: DCCWLFDN
+   187 event loop ticks during the wait  (0 = frozen GUI)
+```
+
+**A QTimer cannot warn you about a blocked event loop.** The hint and the
+worker thread are one fix, not two: the timer that explains the wait can
+only fire if the wait is not happening on the GUI thread.
+
+The real fix is on the server — keep PHP-FPM warm / preload opcache on
+solviony.com — but that is out of this repo's scope (Hard Rule 5) and the
+client had to stop failing regardless.
+
+## Solvy sent the wrong token to Cloud (found 2026-09-15)
+
+`query_solviony()` authenticated with `Session().token()`. That is the
+**Solviony ID** OAuth token from solviony.com. `cloud.solviony.com` runs its
+own Sanctum guard and 401s it. The two are not interchangeable and do not
+even look alike:
+
+```
+id token  : eyJ0eXAiOiJK...   JWT, solviony.com
+cloud tok : 13|vs06MwlpW...   Sanctum, cloud.solviony.com
+```
+
+Every Solvy message failed in ~0.4s and was reported as *"Solvy's cloud
+service could not be reached. It may not be available in your region yet, or
+you may be offline."* — confident, specific, and about none of the actual
+problem. The endpoint was fine throughout: the same account, the same
+moment, with the Cloud token returns 200 and `claude-sonnet-5` in 1.96s.
+
+`Session` now has two clearly separated accessors: `cloud_token()` (pure
+read, safe for Solvy's provider probe, which must never block) and
+`ensure_cloud_token()` (exchanges via `/api/auth/device-token` and persists,
+for paths where a network call is already expected). The second exists
+because `complete_login()` treats the Cloud exchange as best-effort — so a
+properly signed-in user can legitimately have no Cloud token and, before
+this, no way to get one short of signing out and back in.
+
+**`build/check_cloud_credential.py` gates it, and it is an AST check, not a
+grep.** `_solviony_available()` in the same file calls `Session().token()`
+correctly, to ask whether anyone is signed in. A word-match would fail the
+build on correct code — the third time this repo has nearly done that.
+
+## Solviony Cloud: the Drive API was website-only (2026-09-15)
+
+Cloud has 42 API routes; **five accepted a token.** Everything else —
+`/api/drive/*`, `/api/files/*`, `/api/folders/*`, `/api/uploads/*`,
+`/api/mail/*`, `/api/shares*`, `/api/workspaces*`, `/api/notifications*` — is
+declared in `routes/web.php` under the `web` middleware and the SESSION
+guard, for the Cloud website's own JavaScript. Its own comment says so:
+`// Drive SPA API (session-authenticated)`. A bearer token got 401 from every
+one, while `/api/user` returned 200 in the same script seconds earlier.
+
+So Cloud integration was not unfinished — the API the OS needed did not
+exist. `docs/server-fixes/cloud-drive-api/` adds a token-authenticated
+`/api/v1/` namespace inside the `auth:sanctum` group, reusing the controllers
+unchanged (verified: zero `session(`/`Session::`/`cookie(` across
+DriveController, FileController, FolderController; `resolveWorkspace()` reads
+only query params and re-checks membership itself).
+
+**A new prefix, not the existing URIs.** Laravel matches the first registered
+route and `api.php` loads before `web.php`, so re-registering
+`/api/drive/listing` under Sanctum would have made the *website's* own
+cookie-authenticated requests 401. That would break Cloud to fix the OS.
+
+New on the OS side:
+
+- **`solviony_cloud/`** — stdlib client, 12 tests. Every field list in its
+  docstring was READ OFF A REAL 200, not inferred; `solviony-store`'s
+  `labs_client.py` still carries a warning about the alternative.
+- **`solviony-cloud`** CLI — `ls`, `search`, `get`, `whoami`, so "is it the
+  app or the API" never needs a desktop session to answer.
+- **Solviony Cloud in `solvionyx-files`**, via a private `solviony-cloud://`
+  scheme rather than a gvfs backend (which is a compiled GIO module against a
+  versioned ABI — the same wall that ruled out a gnome-software plugin).
+
+Two traps this API sets:
+
+- **`files` is a Laravel paginator, not a list.** `{"data": [...],
+  "next_page_url": ...}`. Iterating it yields the paginator's own keys.
+  `list_folder()` follows the pages so no caller sees them.
+- **Folders navigate by INTEGER `id`, items are addressed by `uuid`.** The
+  server does `Folder::find($folderId)`, a primary-key lookup, so passing a
+  uuid silently returns the ROOT listing rather than failing. `Entry` carries
+  both for that reason.
+
+Files opened from the Cloud are downloaded to `~/.cache/solvionyx-files/cloud`
+and are **copies** — the status bar says so, because silently discarding
+someone's edits would be far worse than not offering to save them. Upload,
+write-back and sync are not built yet.
+
+## Cloud upload, write-back, and what "sync" honestly is (2026-09-16)
+
+**Upload.** `POST /api/v1/uploads/chunk` takes a real multipart file, so the
+stdlib client hand-rolls the encoder. **Chunk size is bounded by PHP, not
+nginx**: nginx allows 128 MB, PHP allows `upload_max_filesize=2M`, so a 4 MB
+chunk fails no matter what nginx says. 1 MiB chunks, inside the endpoint's
+own `total_chunks max:10000`. Verified: 2.5 MiB in 3 chunks, correct size
+server-side.
+
+**Write-back needed a server change first.** `finalize()` ended in an
+unconditional `File::create()` — no same-name check — so saving an edited
+copy would have added a duplicate on every save, forever. The `files` table
+already had `version` and `previous_version_id`; the upload path just never
+wrote them. `docs/server-fixes/cloud-file-versions/` adds an optional
+`replaces_file_id` **in the controller, not the service** (the service is the
+website's uploader; leaving it alone means the website cannot regress), in
+one transaction: version chain recorded, folder rollup and quota corrected,
+predecessor soft-deleted to the Drive trash. Verified live — one copy before,
+one copy after, `version: 2`, `previous_version_id: 14`.
+
+In Files, opened cloud files are watched with a `Gio.FileMonitor` on
+**CHANGES_DONE_HINT, not CHANGED** — editors write in bursts and CHANGED
+would push several versions per save. The monitor is held in a module-level
+dict because GIO stops delivering the signal once the object is collected,
+and write-back that silently stops working is worse than none. One upload in
+flight per file, and the watch re-arms on the NEW uuid after each save, or
+the second save would try to replace a trashed row.
+
+**`trash()`, not `delete()`, on the client.** It is what the call does (soft
+delete), and `builder_v6_ultra.sh` greps the installed Files app for
+`.delete(` and fails the build. A truthful name keeps that gate meaningful
+rather than forcing an exception to it.
+
+**Sync is a change feed, not a sync protocol.** `POST /api/sync/delta`
+returns files and folders whose `updated_at >= since`, scoped to the calling
+user. **It reports no deletions at all** — a trashed file simply stops
+appearing — so it can drive "refresh what changed" and cannot by itself drive
+a local mirror that has to delete anything. Anything claiming two-way file
+sync needs conflict handling and a deletion feed that do not exist yet.
+
+## Online Accounts, for real this time (2026-09-16)
+
+GNOME's Online Accounts panel **cannot list Solviony Cloud**, and packaging
+cannot change that: `libgoa-backend-1.0.so` compiles its provider list in
+(this image: exchange, fedora, imap_smtp, kerberos, owncloud, windows_live —
+read out of the library with `strings`) and ships no plugin, config or
+drop-in directory. Checked on a running install rather than assumed, twice.
+
+So the Solvionyx Control Center's "Solviony Account" group is now **"Online
+Accounts"**, with a real provider row — icon, name, subtitle, status,
+Connect / Sign out — and a `solvionyx-online-accounts.desktop` launcher named
+"Online Accounts" so it is reachable where people look for it.
+
+**`QIcon.fromTheme()` is not reliable enough to ship an icon on.** It
+returned a null icon for an icon that was installed and present: Qt resolves
+the XDG theme through its platform theme plugin, and when that is not active
+the lookup fails silently and the label renders blank. `provider_pixmap()`
+reads the known install path first and only falls back to the theme.
+
+## The image had no clock (found 2026-09-16)
+
+```
+E: Release file for http://deb.debian.org/debian/dists/bookworm-updates/InRelease
+   is not valid yet (invalid for another 8h 46min 22s).
+```
+
+Every repository failed, **Debian's own included**, which is the tell: this
+was never a problem with the Solvionyx repo. apt refuses a Release file dated
+in the future, and the machine's clock had fallen behind every one of them.
+
+Measured on the install:
+
+```
+System clock : 2026-09-16 05:25:04 UTC
+RTC time     : 2026-09-16 14:42:21 UTC     <- correct
+System clock synchronized: no
+NTP service: n/a
+```
+
+The hardware clock was right and the system clock was **9h17m behind** —
+the classic result of a VM surviving a host suspend. What made it permanent
+rather than self-correcting:
+
+**No NTP client was installed at all.** Not `systemd-timesyncd`, not
+`chrony`, not `ntp` — `/lib/systemd/systemd-timesyncd` did not exist.
+**Debian 12 does not install systemd-timesyncd by default** (it is split out
+of `systemd` into its own package) and nothing in this image ever pulled it
+in. So every Solvionyx machine has been running a free-running clock.
+
+apt is the loud symptom. The quiet ones are worse: TLS certificate validity
+windows, OAuth/JWT `exp` and `iat`, Sanctum expiry, and the device flow's own
+`expires_in` all fail against a clock that is hours out, and none of them say
+"your clock is wrong".
+
+Fixed in two places, because they cover different machines:
+`build/config/package-lists/base.list` for new ISOs, and a
+`systemd-timesyncd | chrony | ntp` dependency on `solvionyx-defaults` for
+machines already installed. Its postinst runs `timedatectl set-ntp true` —
+installing a time daemon without starting it would leave the clock exactly as
+wrong as before. The alternation is the right shape because all three
+`Provides: time-daemon` and `Conflicts: time-daemon`, so any one satisfies it
+and two can never be installed together.
+
+**Recovery on a machine already skewed is not `apt`** — apt is the thing that
+is broken. The RTC is usually still correct, so:
+
+```bash
+sudo hwclock --hctosys      # pull the correct time from the hardware clock
+sudo apt update             # now the Release files validate
+```
+
+**A Release file "not valid yet" for EVERY repository is a clock symptom, not
+a repository symptom.** Check `timedatectl` before touching sources.list.
+
+## dpkg replaces files; it does not replace running user services (2026-09-16)
+
+After an upgrade that installed the Cloud-token fix, Solvy still answered
+"Solvy's cloud service could not be reached". The installed file was correct:
+
+```
+/opt/solvionyx-ai/ai_service.py:309   token = Session().ensure_cloud_token()
+solvionyx-ai 2026.09.16.2
+```
+
+The **running process** was 16 minutes older than the upgrade and still held
+the pre-fix code. `systemctl --user restart solvionyx-ai.service`, and the
+same query returned `{"status": "success", "provider": "solviony",
+"response": "READY"}`.
+
+**A per-user systemd unit keeps its old code in memory until that user logs
+out.** dpkg swaps the files and stops there. So a fix can be released,
+installed, verified on disk, and still be absent from the running system —
+and every check short of restarting the service agrees that it shipped.
+
+`solvionyx-ai` and `solviony-id` postinsts now walk `/run/user/*`, skip uids
+below 1000, and for each one:
+
+```sh
+runuser -u "$_user" -- env XDG_RUNTIME_DIR="$_rt" systemctl --user daemon-reload
+runuser -u "$_user" -- env XDG_RUNTIME_DIR="$_rt" systemctl --user try-restart <unit>
+```
+
+`systemctl --user` as root does not reach another user's manager, hence the
+runtime-directory route. **`try-restart`, not `restart`**: a user who is not
+running Solvy should not have it started for them by an upgrade. `runuser` is
+in `util-linux`, which is Essential, so it is always present.
+
+**When a fix "did not work" after an upgrade, check the process start time
+before re-reading the code.** `ps -o lstart= -p "$(systemctl --user show -p
+MainPID --value <unit>)"` against the dpkg install time answers it in one
+line.
+
+## install_file() shreds binaries (found 2026-09-16)
+
+The Solviony Cloud icon was installed, the right size, owned by root, at the
+correct path — and rendered blank. `QPixmap` returned null; `QImageReader`
+said "Unsupported image format" for a file `supportedImageFormats()` listed
+`png` for.
+
+```
+shipped : 89 50 4e 47 0a 1a 0a 00      <- 0d missing
+correct : 89 50 4e 47 0d 0a 1a 0a
+```
+
+`install_file()` in `packaging/build-packages.sh` copies with
+`tr -d '\r'`. Correct for scripts, catastrophic for everything else: a PNG's
+signature contains a literal CR, and removing it leaves a file no decoder
+accepts. `install_binary()` already existed for this, and the parallel
+`solviony-id` icon loop already used it — one call site used the wrong one.
+
+**Nothing detects this by looking.** `ls` shows a plausible name and size,
+dpkg ships it, the file is present on the installed system, and the only
+symptom is an icon that does not draw.
+
+`verify_binaries()` now runs in `emit_package()` and checks every staged
+`*.png`/`*.jpg`/`*.jpeg` by magic bytes.
+
+**And the first version of that gate was wrong in this repo's favourite way.**
+It compared each file against the format its *extension* claimed, and
+immediately failed the build on `branding/wallpapers/aurora-bg.jpg` — which
+is a perfectly good **PNG that is merely misnamed `.jpg`**, installed
+correctly with `install_binary`, and rendering fine for months because
+GdkPixbuf sniffs content and ignores names. The gate now asks "is this a
+readable image at all", which is the actual property at stake: CR-stripping
+destroys every format's signature, so matching any known one is the real
+test. Verified both ways — valid images pass, a re-introduced `install_file`
+is caught with its bytes printed.
+
+**Debugging note: `supportedImageFormats()` listing a format tells you
+nothing about a specific file.** `QImageReader(path).canRead()` and
+`errorString()` are what separate "Qt cannot do PNG" from "this PNG is not a
+PNG".
+
+## Solvy could not act, because the prompt said it could not (2026-09-16)
+
+Asked to open a website, Solvy answered: *"I can't browse the web or navigate
+to sites myself — I run locally on your machine without internet access."*
+The model was not being unhelpful. It was reading its own system prompt:
+
+> "You run locally as a background service on the user's own machine."
+
+No capabilities were described, so it described having none. **When an
+assistant refuses something it can do, suspect the prompt before the model.**
+
+Three pieces now exist:
+
+- **`solviony-ai/actions.py`** — the allowlist. The model chooses a NAME from
+  a fixed table and supplies arguments; this module decides what that name
+  means and builds the argv. No shell anywhere: every call passes a list, and
+  `shell=True` appears only in prose (checked by AST, not grep — the phrase
+  occurs twice in the docstrings explaining its absence).
+- **`solviony-ai/desktop_context.py`** — what machine this is: OS, kernel,
+  uptime, battery, local time, and the installed application names, so
+  `launch_app` can only be offered things that exist. Cached 5 minutes, no
+  network, no D-Bus — it runs on the request path of a single-threaded
+  service, where a 30-second probe and a keyring deadlock have already been
+  learned the hard way.
+- **`_finish()`** in `ai_service.py` — one place that turns a reply into a
+  result, so all three providers get actions without the logic existing three
+  times. The raw JSON directive never reaches the chat window **or the
+  history**: a model that sees its own protocol echoed back starts answering
+  everything in JSON.
+
+Verified against the live model: *"Can you go to solviony.com"* →
+`open_url ok=True`; *"What OS am I running and how much memory is used?"* →
+`system_info` with real figures; *"How do I change the volume in Linux?"* →
+no action, just an answer; *"Open the folder /etc"* → refused, "only folders
+inside your home directory".
+
+**Two real bugs the tests caught before shipping.** The directive regex
+`\{[^{}]*"solvy_action"[^{}]*\}` cannot match a directive, because every real
+one contains a nested `"args": {...}` — it matched nothing and **every action
+would have silently become ordinary chat**, looking exactly like a model that
+would not cooperate. And `open_url` tested for `"://"` to spot a bare domain,
+so `javascript:alert(1)` was rewritten to `https://javascript:alert(1)`,
+which urlparse reads as scheme `https` with a netloc — and sailed through the
+scheme check. Both now have tests that fail against the old code.
+
+## The wake word was never "Hey Solvy" (2026-09-16)
+
+`DEFAULT_MODEL_NAME = "hey_jarvis"`. openWakeWord detects only the phrases it
+ships pretrained models for — alexa, hey_jarvis, hey_mycroft, timer, weather
+— and there is no "Hey Solvy" without running its synthetic training
+pipeline. The assistant listened for "Hey Jarvis" while the whole product
+said "Hey Solvy".
+
+**And it was not listening at all.** `solvy-voice-agent.service` had failed
+**385 times** in a restart loop on `ModuleNotFoundError: No module named
+'pyttsx3'` — a missing *speech output* package killing the process at import,
+so the microphone never opened. The symptom ("saying Hey Solvy does nothing")
+points at audio; the cause was text-to-speech.
+
+- `tts_engine.py` now treats speech as **optional by construction**. A voice
+  assistant that cannot speak is degraded; one that cannot listen is broken.
+  `speak()` returns False and the agent falls back to a notification.
+- `solvy_wakeword.py` replaces openWakeWord with **vosk under a restricted
+  grammar** — already installed, model already on disk, fully local, and it
+  recognises the actual phrase.
+
+**vosk's lexicon does not contain "solvy".** It is a coined name, so the
+grammar silently *drops* it (`Ignoring word missing in vocabulary: 'solvy'`)
+and can never match. A free decode of real speech shows what the acoustic
+model actually hears: "hey solvy" → **"hey salvi"**, "solvy" → "solving".
+The grammar is therefore built from in-vocabulary near-homophones — salvi,
+solvay, sol vi — which is why it works. `[unk]` must stay in the grammar:
+without it the decoder is forced to emit a wake phrase for *any* audio.
+
+Measured with real synthesised speech plus trailing silence (live capture
+always has silence after the phrase; a file that simply ends does not, and
+that alone made bare "solvy" look like a failure):
+
+```
+hey solvy               -> WOKE at 0.56s
+solvy                   -> WOKE at 0.56s
+what time is it         -> no wake
+open the browser please -> no wake
+30s of silence          -> 0 wakes
+```
+
+**The voice agent now ships through apt.** Its sources were installed only by
+`builder_v6_ultra.sh`, so a one-line fix could not reach an installed machine
+— reinstalling the OS was the sole delivery mechanism, which is precisely the
+problem the packaging system exists to end. The venv and the 68 MB speech
+model stay with the ISO; they are large and change almost never.
+
+## The microphone is not reaching the guest (found 2026-09-16)
+
+The voice agent runs, loads the vosk grammar, and logs
+`Voice agent listening for wake phrase ('Hey Solvy')`. It still cannot hear
+anything, and the reason is below the software entirely:
+
+```
+$ arecord -D default -d 2 -f S16_LE -r 16000 -c 1 /tmp/mic.wav
+Recording WAVE '/tmp/mic.wav' : Signed 16 bit Little Endian, Rate 16000 Hz, Mono
+  bytes: 44                      <- a WAV header and ZERO samples
+  arecord: pcm_read: read error: Interrupted system call
+```
+
+The ALSA capture device exists (`card 0: Intel [HDA Intel] ... Generic
+Analog`) and opens cleanly, then delivers no samples and blocks until killed.
+That is a host-side passthrough problem — in UTM, the VM needs an input
+device enabled and macOS must have granted UTM microphone permission. No
+amount of work in the guest changes it.
+
+**Audio OUTPUT works on the same card**: espeak-ng rendered 28,377 samples at
+peak 20,700 and `aplay` played them. Input and output are separate paths
+here; do not infer one from the other.
+
+**Diagnosing a "wake word does nothing" report starts with `arecord`, not
+with the wake engine.** A 44-byte capture answers it in one command, and the
+byte count is the tell — the header is always written, the samples are not.
+
+## Solvy answers out loud now (2026-09-16)
+
+A wake word with no acknowledgement is indistinguishable from a wake word
+that is not working — which is exactly how this felt while it was listening
+for the wrong phrase. `voice/feedback.py` adds what every assistant people
+already use does:
+
+- a rising two-note chime the instant the wake phrase is detected, played
+  **before** anything slow;
+- a short tone while the reply is being fetched, because a cold
+  solviony.com round trip is seconds long and silence reads as failure;
+- a falling pair when listening stops.
+
+The tones are **synthesised, not shipped as audio files** — a few lines of
+numpy, so there is no asset to go missing, no sample-rate mismatch with the
+device, and nothing to package. Rendered once into `$XDG_RUNTIME_DIR/solvy/`
+and replayed. Playback is `Popen`, never `run`: the chime must not delay the
+microphone reopening, and a machine with no sink degrades to silence rather
+than blocking the wake loop.
+
+Speech itself now works end to end (`espeak-ng` is a dependency of
+`solvionyx-ai`, `pyttsx3` is installed into the voice venv by the postinst):
+`TTSEngine.available()` → True, `speak()` → True, verified on the machine.
+
+**Ordering bug worth remembering:** the first version of that postinst
+restarted the voice agent and *then* installed pyttsx3, so the freshly
+restarted agent logged `speech output unavailable: No module named 'pyttsx3'`
+seconds after the package that fixes it was configured. Install
+dependencies before restarting what needs them.
+
+## Milestone 4: Solviony Labs in the App Store (2026-09-16)
+
+### The Labs client was written against guesses, and two were wrong
+
+`labs_client.py` said so itself: its field names were "the best available
+guess, not a verified contract... recheck against a real authenticated
+response before relying on this in anger." Rechecked with a real signed-in
+account:
+
+| Endpoint | Assumed | Actually |
+|---|---|---|
+| `GET /api/labs/apps` | a list | a **Laravel paginator** (`data`, `next_page_url`) |
+| `GET /api/labs/user/entitlements` | `{"entitled_app_ids": [...]}` | a **bare array** |
+| `GET /api/labs/apps/{id}/download` | `{"download_url": ...}` | correct, **plus `package_format`** |
+| route key | id or slug | **integer id only** — a slug 404s |
+
+The entitlements one could never have worked: the old code called
+`body.get(...)` on what the server returns as a list, which raises
+`AttributeError`. It passed its tests because the tests mocked the imagined
+shape.
+
+Apps use `title` and `tagline`, not `name`/`summary`. `TIMEOUT_SECONDS` was
+20 against an origin whose cold start is measured at 44s — raised to 90.
+
+Purchase is the one field still unverified and is now the only thing in that
+file labelled a guess: this account owns nothing and the only published app
+is free, so no Stripe Checkout response has ever been seen.
+
+### `package_format` is a hint, not a promise
+
+The one published Labs app reports `package_format: "deb"` and a
+`download_url` of `https://solvionyhub.com` — a **website**. So
+`labs_panel.acquire()` checks what it actually received: a URL with no
+filename, or bytes that do not begin `!<arch>\ndebian`, are opened in a
+browser instead of handed to a package manager. Feeding a web page to dpkg
+is the failure this prevents.
+
+Installs go through `pkcon install-local`, so PackageKit still does the
+privileged step behind polkit and the store never runs as root.
+
+### The import that would have failed on every installed machine
+
+`solvionyx-store.py` installs to `/usr/share/solvionyx/store/` while its
+library modules install to `/usr/lib/solvionyx/solviony-store/`. Python puts
+only the script's own directory on `sys.path`, so `import labs_panel` works
+perfectly from a source checkout and raises `ImportError` on every real
+install. `store_backend.py` never exposed this because it is invoked as a
+**subprocess by absolute path**, not imported. The store now appends the
+library directory explicitly.
+
+**A split between `/usr/share` (the app) and `/usr/lib` (its modules) is
+invisible until something is imported rather than executed.**
+
+### The publish pipeline, and what it actually gates on (2026-09-16)
+
+`LabsApiController@index` returns only:
+
+```php
+->where('status', 'approved')
+->where('visibility', 'public')
+->whereNotNull('published_at')
+```
+
+So a developer's app reaches the App Store **automatically** once it is
+approved and published — there is no second switch on the OS side, and
+nothing in the client decides what is visible. The only app currently
+listed is a test submission sitting in that state.
+
+Three endpoints existed that nothing was using:
+
+- `GET /api/labs/apps/{id}` — the detail a listing needs. The catalogue
+  summary carries **no description, developer or screenshots**; those exist
+  only here, which is why the store now makes a second request for the app
+  page rather than reusing the list row.
+- `GET /api/labs/apps/{id}/updates` — Labs apps are in no apt repository, so
+  PackageKit will never report an update for one. This is the only way an
+  installed Labs app can learn a newer version exists.
+- `POST /api/labs/apps/{id}/install-event` — so a developer's
+  `download_count` is real. Best-effort and swallowed: telemetry must never
+  make an install the user already completed look failed.
+
+`index` also honours `search` and `category` in SQL, so both are passed
+server-side now. A client-side filter can only ever search the page it has.
+
+**The update check was silently wrong, and looked right.** The controller
+reads `query('installed_version', '0.0.0')`; the client sent `version`. So
+the server compared against 0.0.0 every time and always answered
+`has_update: true` — a permanent, un-clearable update badge on every
+installed Labs app, from an endpoint returning a perfectly plausible 200.
+Now verified: `0.9.0 → true`, `1.0.0 → false`, `1.1.0 → false`, with a test
+pinning the parameter name.
+
+Icons are fetched once into `~/.cache/solvionyx-store/labs-icons/` and read
+locally after; a failed or oversized icon returns None and the card falls
+back to a generic one rather than stalling the page it decorates.
+
+## "It becomes unresponsive when idle" was a policy, not a fault (2026-09-16)
+
+```
+sleep-inactive-ac-type    = 'suspend'
+sleep-inactive-ac-timeout = 1200
+```
+
+GNOME's stock default suspends an idle machine after twenty minutes **on AC
+power**. That is a laptop-on-battery default applied to everything. On this
+OS it produced a desktop that "becomes unresponsive when you don't do
+anything for a while": it had suspended, and a suspended guest does not
+reliably resume.
+
+It is also the most likely origin of the 9-hour clock skew that broke apt
+against **every** repository, Debian's included — a VM's clock does not
+survive suspend, and until `systemd-timesyncd` shipped nothing was correcting
+it. Two symptoms, one cause, found weeks apart.
+
+`01-solvionyx-ux.gschema.override` now sets
+`sleep-inactive-ac-type='nothing'`. **Battery behaviour is deliberately
+untouched** — suspending a real laptop that is running out of power is
+correct. The screen still blanks and still locks; only powering the machine
+down on AC is disabled. Compiled `--strict` against the real schema.
+
+## Solviony Cloud had no management surface (2026-09-16)
+
+Online Accounts said "Solviony Cloud: connected" and stopped there, which
+answers the least interesting question about an account. There was nowhere in
+the OS to see how much storage was used, what plan it was on, or how many
+devices synced to it.
+
+`GET /api/user` on cloud.solviony.com already carried all of it —
+`storage_used_bytes`, `storage_quota_bytes`, `subscription_tier`,
+`subscription_expires_at`, `sync_devices`, `last_sync_at` — and nothing read
+any of it. The Control Center's Online Accounts group now shows a storage bar
+and the plan, with "Open Solviony Cloud" (into Files, via the
+`solviony-cloud://` scheme) and "Manage on the web".
+
+Verified live: `Storage: 10.7 MB of 5.0 GB used (0%)`, `Plan: free ·
+Devices syncing: 1`.
+
+The fetch runs on a worker thread and lands back on the GUI thread through
+`QMetaObject.invokeMethod`. A network call on the Qt main thread is what
+froze the first-boot wizard for forty seconds; a Settings window that hangs
+on open would be the same mistake in a new place.
+
+## One sign-in, every Solviony surface (2026-09-16)
+
+Signing in with Solviony ID was not signing you in to Solviony. It signed you
+in to **Solvy**, and to nothing else, for a reason that took a grep to see:
+
+```
+solviony-ai/ai_service.py        Session().ensure_cloud_token()   <- heals
+solviony_cloud/client.py         Session().cloud_token()          <- does not
+control-center/cloud_panel.py    Session().cloud_token()          <- does not
+solvionyx-files/cloud_place.py   Session().cloud_token()          <- does not
+```
+
+`complete_login()` treats the Cloud exchange as **best-effort** — a Cloud
+hiccup must not fail first boot — so a genuinely signed-in account can hold
+an access token and no cloud token at all. Only Solvy repaired that. Files
+showed no Solviony Cloud place, Settings said "sign in", and
+`solviony-cloud` reported not signed in, while Solvy worked perfectly on the
+same machine. Every one of those was telling the truth about its own cache
+and lying about the account.
+
+Every Cloud consumer that already runs off the UI thread now calls
+`ensure_cloud_token()`. **`cloud_token()` stays a pure read** and is still
+what Solvy's provider probe and the Files sidebar use — the deadlock that
+rule prevents has not gone anywhere.
+
+The Files sidebar needed a second change: it gated the Cloud place on a
+*cloud* token, so the user who most needed the repair could not reach it.
+Being signed in to Solviony ID is now enough to show the place, and the first
+listing — on a worker thread — performs the exchange.
+
+Verified on a live account, one sign-in:
+
+```
+Solviony ID      signed in = True
+Files sidebar    Cloud place shown = True
+Cloud Drive      7 items in Personal
+Settings panel   10.7 MB of 5.0 GB | plan free
+App Store/Labs   1 app(s) listed
+Solvy            configured = True | provider solviony
+```
+
+**A cache that can be empty for a legitimate reason must not be the thing
+that answers "are you signed in".**
+
+### Screen lock off on idle, deliberately
+
+`org.gnome.desktop.screensaver lock-enabled=false`, asked for directly. The
+screen still blanks — `idle-delay` is untouched, so the display still powers
+down — it simply does not demand the password again to come back.
+
+**This is a real security trade and it is recorded as one.** An unattended
+machine with no lock is readable by anyone who walks up to it: right for a
+single-user desktop or a VM on someone's own laptop, wrong for a shared or
+portable machine. Settings > Privacy > Screen Lock turns it back on per user.

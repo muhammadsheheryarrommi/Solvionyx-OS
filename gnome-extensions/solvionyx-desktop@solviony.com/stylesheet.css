@@ -1,0 +1,378 @@
+/* Solvionyx Desktop -- Aurora desktop surface
+ *
+ * St's CSS engine, NOT a browser. No custom properties, no max-width, no
+ * ::before, no content:. Values are design/AURORA-DESIGN.md's tokens written
+ * out literally, which is why the same colours repeat rather than being
+ * factored into variables.
+ *
+ * Everything here sits over a photographic wallpaper, so text carries either
+ * a dark ink colour on the bright upper-left of the image, or lives inside a
+ * translucent white card. Nothing relies on the wallpaper being any one
+ * picture: the glass card supplies its own contrast.
+ */
+
+.solvionyx-desktop {
+  /* Breathing room from the panel above and the screen edges. The cards sit
+   * at opposite corners, so this is the only gap between them and the chrome. */
+  padding: 34px 38px;
+}
+
+/* ---- left column: greeting, ask bar, tiles ---- */
+
+.solvionyx-desktop-left {
+  spacing: 0;
+  padding: 8px 0 0 12px;
+}
+
+.solvionyx-desktop-greeting {
+  font-size: 26px;
+  font-weight: 400;
+  color: #12202B;
+  padding-bottom: 2px;
+}
+
+.solvionyx-desktop-name {
+  font-size: 46px;
+  font-weight: 800;
+  color: #0B1B2B;
+  padding-bottom: 6px;
+}
+
+.solvionyx-desktop-motto {
+  font-size: 13px;
+  font-weight: 600;
+  color: #2F5A78;
+  padding-bottom: 20px;
+}
+
+/* The Ask Solvy bar. A white pill rather than a translucent one: it sits over
+ * the brightest part of the wallpaper, where a translucent fill would leave
+ * the hint text barely legible. */
+.solvionyx-desktop-askbar {
+  background-color: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 999px;
+  padding: 6px 14px;
+  spacing: 10px;
+  /* 470 + 28 padding + 2 border = 500, the same total as the tile row. */
+  width: 470px;
+}
+
+.solvionyx-desktop-ask-icon {
+  color: #4A5C68;
+}
+
+.solvionyx-desktop-ask-entry {
+  background-color: transparent;
+  border: none;
+  color: #12202B;
+  font-size: 15px;
+  padding: 8px 0;
+  caret-color: #2F8FE0;
+  selection-background-color: rgba(47, 143, 224, 0.35);
+  selected-color: #12202B;
+}
+
+.solvionyx-desktop-ask-entry StLabel.hint-text {
+  color: rgba(74, 92, 104, 0.75);
+}
+
+.solvionyx-desktop-ask-mic {
+  color: #2F8FE0;
+  border-radius: 999px;
+  padding: 6px;
+}
+
+.solvionyx-desktop-ask-mic:hover,
+.solvionyx-desktop-ask-mic:focus {
+  background-color: rgba(47, 143, 224, 0.16);
+}
+
+/* ---- quick-start tiles ---- */
+
+.solvionyx-desktop-tiles {
+  spacing: 12px;
+  padding-top: 20px;
+}
+
+.solvionyx-desktop-tile {
+  background-color: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 18px;
+  padding: 14px 14px;
+  /* ST'S `width` IS THE CONTENT BOX. Padding and border are added ON TOP of
+   * it, so a tile declared 114px actually occupies 114 + 28 = 142px. The
+   * previous comment here did the arithmetic without the padding and
+   * concluded four 114px tiles "fit the 522px column exactly"; they need
+   * 4 x 142 + 3 x 12 = 604px, so the fourth tile hung 82px outside the
+   * scrim -- visible in every screenshot of this desktop.
+   *
+   * THE BORDER COUNTS TOO. A tile occupies width + 28 padding + 2 border,
+   * so 4 x (86 + 30) + 3 x 12 = 500px -- exactly the column's content width
+   * and exactly the ask bar above it, so the two rows line up. The first
+   * attempt at this fix used 88px and overflowed by 8px, because it
+   * remembered the padding and forgot the border; build/check_st_box_widths.py
+   * caught that before it shipped, which is the entire reason it exists.
+   *
+   * 86px is not arbitrary either: the widest subtitle, "Get things done",
+   * measures 76px in Cantarell at 11px (measured with Pango on the real
+   * session, not estimated), leaving 10px of slack before anything wraps. */
+  width: 86px;
+  color: #12202B;
+}
+
+.solvionyx-desktop-tile:hover,
+.solvionyx-desktop-tile:focus {
+  background-color: rgba(255, 255, 255, 0.95);
+  border-color: #2F8FE0;
+}
+
+.solvionyx-desktop-tile-icon {
+  color: #2F8FE0;
+  padding-bottom: 8px;
+}
+
+.solvionyx-desktop-tile-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #12202B;
+}
+
+.solvionyx-desktop-tile-sub {
+  font-size: 11px;
+  color: #4A5C68;
+}
+
+/* ---- glass card: date, clock, weather, line ---- */
+
+.solvionyx-desktop-card {
+  background-color: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 22px;
+  padding: 20px 24px;
+  spacing: 0;
+  width: 320px;
+}
+
+.solvionyx-desktop-date {
+  font-size: 13px;
+  font-weight: 600;
+  color: #2F5A78;
+  padding-bottom: 2px;
+}
+
+.solvionyx-desktop-clock {
+  font-size: 40px;
+  font-weight: 800;
+  color: #0B1B2B;
+  padding-bottom: 10px;
+}
+
+/* A short accent rule under the clock, as in the concept. St has no ::before,
+ * so this is a real St.Widget with a height and a fill. */
+.solvionyx-desktop-rule {
+  height: 3px;
+  width: 44px;
+  background-color: #2F8FE0;
+  border-radius: 999px;
+}
+
+.solvionyx-desktop-rule-soft {
+  height: 1px;
+  background-color: rgba(18, 32, 43, 0.12);
+  margin-top: 14px;
+  margin-bottom: 12px;
+}
+
+.solvionyx-desktop-weather {
+  spacing: 10px;
+  padding-top: 14px;
+}
+
+.solvionyx-desktop-weather-icon {
+  color: #E0A23A;
+}
+
+.solvionyx-desktop-temp {
+  font-size: 22px;
+  font-weight: 700;
+  color: #12202B;
+}
+
+.solvionyx-desktop-place {
+  font-size: 13px;
+  font-weight: 600;
+  color: #12202B;
+}
+
+.solvionyx-desktop-sky {
+  font-size: 12px;
+  color: #4A5C68;
+}
+
+.solvionyx-desktop-weather-cta {
+  background-color: rgba(47, 143, 224, 0.14);
+  border: 1px solid rgba(47, 143, 224, 0.3);
+  border-radius: 999px;
+  color: #1F5F97;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 16px;
+}
+
+.solvionyx-desktop-weather-cta:hover,
+.solvionyx-desktop-weather-cta:focus {
+  background-color: rgba(47, 143, 224, 0.24);
+}
+
+.solvionyx-desktop-quote {
+  font-size: 13px;
+  color: #12202B;
+  padding-bottom: 6px;
+}
+
+.solvionyx-desktop-quote-attr {
+  font-size: 12px;
+  color: #4A5C68;
+}
+
+/* ===================================================================
+ * Legibility, and dark mode — 2026-09-15
+ * ===================================================================
+ *
+ * The first build put dark ink straight onto the wallpaper. That works on the
+ * concept's bright morning sky and fails completely on anything dark: the
+ * shipped screenshot had "Good Evening, Reese" in near-black on a deep teal
+ * gradient, and "Create · Connect · Accelerate" was effectively invisible.
+ *
+ * Two changes, and the first matters more than the second:
+ *
+ * 1. THE GREETING BLOCK NOW SITS ON ITS OWN SCRIM. A wallpaper is
+ *    user-choosable, so no fixed text colour can be safe on all of them. A
+ *    soft panel behind the text makes it legible on every wallpaper in the
+ *    set and on anything the user adds later. The glass card on the right
+ *    already worked for exactly this reason.
+ *
+ * 2. A DARK VARIANT, via the .solvionyx-dark class the extension adds from
+ *    org.gnome.desktop.interface color-scheme. St has no media queries, so a
+ *    class is the only mechanism available.
+ */
+
+/* ---- light (default): dark ink on a pale scrim ---- */
+
+.solvionyx-desktop-left {
+  background-color: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 26px;
+  padding: 22px 26px 26px 26px;
+  /* WIDTH IS NOT OPTIONAL HERE.
+   *
+   * The column is x_expand so BinLayout will honour x_align START, and expand
+   * means it is GIVEN the whole monitor width. While it had no background
+   * nobody could see that; the moment it got a scrim it became a panel
+   * stretching two-thirds of the screen and crowding the glass card.
+   *
+   * Sized to its widest child rather than to the screen. Because St's width
+   * is the CONTENT box, this is the space the children actually get: the ask
+   * bar (470 + 28 + 2) and the tile row (4 x 116 + 36) are both exactly
+   * 500px, so they fill it flush and the 26px padding stays even. */
+  width: 500px;
+}
+
+.solvionyx-desktop-motto {
+  /* Was #2F5A78 at 13px, which disappeared against a mid-tone wallpaper.
+     Darker and heavier; the scrim above carries the rest. */
+  color: #1B3D57;
+  font-weight: 700;
+}
+
+/* ---- dark ---- */
+
+.solvionyx-desktop-left.solvionyx-dark {
+  background-color: rgba(8, 20, 33, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.solvionyx-dark .solvionyx-desktop-greeting {
+  color: #D6E6F2;
+}
+
+.solvionyx-dark .solvionyx-desktop-name {
+  color: #FFFFFF;
+}
+
+.solvionyx-dark .solvionyx-desktop-motto {
+  color: #8FC4E8;
+}
+
+.solvionyx-dark .solvionyx-desktop-askbar {
+  background-color: rgba(10, 24, 38, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.solvionyx-dark .solvionyx-desktop-ask-entry {
+  color: #EAF3FA;
+}
+
+.solvionyx-dark .solvionyx-desktop-ask-entry StLabel.hint-text {
+  color: rgba(198, 219, 234, 0.7);
+}
+
+.solvionyx-dark .solvionyx-desktop-ask-icon {
+  color: #A9C4D8;
+}
+
+.solvionyx-dark .solvionyx-desktop-tile {
+  background-color: rgba(10, 24, 38, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #EAF3FA;
+}
+
+.solvionyx-dark .solvionyx-desktop-tile:hover,
+.solvionyx-dark .solvionyx-desktop-tile:focus {
+  background-color: rgba(16, 38, 58, 0.9);
+  border-color: #10BFFF;
+}
+
+.solvionyx-dark .solvionyx-desktop-tile-title {
+  color: #FFFFFF;
+}
+
+.solvionyx-dark .solvionyx-desktop-tile-sub {
+  color: #A9C4D8;
+}
+
+.solvionyx-dark .solvionyx-desktop-tile-icon {
+  color: #10BFFF;
+}
+
+.solvionyx-desktop-card.solvionyx-dark {
+  background-color: rgba(10, 24, 38, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.solvionyx-dark .solvionyx-desktop-date {
+  color: #8FC4E8;
+}
+
+.solvionyx-dark .solvionyx-desktop-clock,
+.solvionyx-dark .solvionyx-desktop-place,
+.solvionyx-dark .solvionyx-desktop-temp,
+.solvionyx-dark .solvionyx-desktop-quote {
+  color: #FFFFFF;
+}
+
+.solvionyx-dark .solvionyx-desktop-sky,
+.solvionyx-dark .solvionyx-desktop-quote-attr {
+  color: #A9C4D8;
+}
+
+.solvionyx-dark .solvionyx-desktop-rule-soft {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+.solvionyx-dark .solvionyx-desktop-weather-cta {
+  background-color: rgba(16, 191, 255, 0.18);
+  border: 1px solid rgba(16, 191, 255, 0.4);
+  color: #9BDCFF;
+}

@@ -192,7 +192,7 @@ class SolvionyxGreeterOverlay extends St.Widget {
 
         box.add_child(new St.Widget({ style_class: 'solvionyx-greeter-rule' }));
         box.add_child(new St.Label({
-            text: 'More than an OS.\nA Higher Possible.',
+            text: 'The Engine behind the Vision',
             style_class: 'solvionyx-greeter-subtitle',
         }));
 
@@ -283,10 +283,11 @@ class SolvionyxGreeterOverlay extends St.Widget {
             style_class: 'solvionyx-greeter-footer-accent',
         }));
         box.add_child(name);
-        box.add_child(new St.Label({
-            text: 'P E O P L E   T E C H N O L O G Y   A   B R I G H T E R   T O M O R R O W',
-            style_class: 'solvionyx-greeter-footer-line',
-        }));
+        // No strapline under the wordmark. The bottom-right lockup used to
+        // carry "PEOPLE TECHNOLOGY A BRIGHTER TOMORROW" as a second line;
+        // it was removed on request -- the login screen already says
+        // "Solvionyx OS" here and "The Engine behind the Vision" on the left,
+        // and a third slogan in a corner just adds noise.
 
         this.add_child(box);
     }
@@ -329,35 +330,24 @@ class EntryDecorator {
             }
         });
 
-        guarded('submit arrow', () => {
-            const box = entry.get_parent();
-            if (!box || this._arrow)
-                return;
-            const arrow = new St.Button({
-                style_class: 'solvionyx-greeter-submit',
-                can_focus: true,
-                reactive: true,
-                accessible_name: 'Log In',
-                child: new St.Icon({ icon_name: 'go-next-symbolic', icon_size: 20 }),
-            });
-            arrow.connect('clicked', () => {
-                // Identical to pressing Enter in the entry. GDM verifies.
-                guarded('submit', () => entry.clutter_text.emit('activate'));
-            });
-            box.add_child(arrow);
-            this._arrow = arrow;
-        });
+        // NO SUBMIT ARROW. It was added to the entry's own parent box, and
+        // that box is not clipped by the glass panel behind it -- so adding a
+        // child made the row wider than the panel, which pushed the password
+        // entry off centre AND left the arrow floating outside the panel
+        // entirely. Visible in a real login screenshot.
+        //
+        // The arrow was never load-bearing: it emitted `activate` on the
+        // entry, which is exactly what pressing Enter already does. Removing
+        // it costs nothing and the entry centres correctly again.
+        //
+        // Putting it back means placing it INSIDE the panel's own layout
+        // rather than beside the entry, and GDM positions that layout from
+        // vfunc_allocate in JS, so it is not a CSS change.
 
         return true;
     }
 
     undecorate() {
-        guarded('remove arrow', () => {
-            if (this._arrow) {
-                this._arrow.destroy();
-                this._arrow = null;
-            }
-        });
         guarded('remove lock glyph', () => {
             if (this._entry && this._addedPrimaryIcon &&
                 this._entry.get_parent())

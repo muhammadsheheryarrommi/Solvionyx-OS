@@ -4,7 +4,7 @@ import os
 import sys
 import subprocess
 import platform
-from PyQt5 import QtCore, QtWidgets, uic
+from PyQt5 import QtGui, QtCore, QtWidgets, uic
 
 sys.path.insert(0, "/usr/lib/solvionyx")
 sys.path.insert(0, "/usr/lib/solvionyx/update-manager")
@@ -12,8 +12,38 @@ sys.path.insert(0, "/usr/lib/solvionyx/update-manager")
 BASE = os.path.dirname(os.path.abspath(__file__))
 CAPS_DIR = "/usr/lib/solvionyx/desktop-capabilities.d"
 
-STORE_URL = "https://store.solviony.com"
-SUPPORT_URL = "https://solviony.com/support"
+# See welcome-app/solvionyx-welcome.py for the full survey. Short version,
+# checked 2026-09-15: solviony.com/support 404s, and store.solviony.com presents the OVH
+# default certificate (CN=vps-eda7d376.vps.ovh.us) rather than one for its own
+# hostname, so opening it puts a browser security warning in front of the user.
+# The product page is the one Solviony URL that answers, and is where the OS is
+# released. Repoint these when the real pages exist.
+PRODUCT_URL = "https://solviony.com/products/solvionyx-os"
+STORE_URL = PRODUCT_URL            # was store.solviony.com (bad cert)
+SUPPORT_URL = PRODUCT_URL          # was solviony.com/support (404)
+
+
+def provider_pixmap(name: str, size: int):
+    """The provider icon, by absolute path first and theme lookup second.
+
+    QIcon.fromTheme() returned a null icon for an icon that was installed and
+    present -- Qt resolves the XDG theme through its platform theme plugin,
+    and when that is not active (offscreen, some non-GNOME sessions, a session
+    where XDG_CURRENT_DESKTOP is unset) the lookup simply fails and the label
+    renders blank with no error. The package installs these at a known path,
+    so read that path.
+    """
+    for px in (size, 64, 128, 48, 256):
+        candidate = f"/usr/share/icons/hicolor/{px}x{px}/apps/{name}.png"
+        if os.path.exists(candidate):
+            pixmap = QtGui.QPixmap(candidate)
+            if not pixmap.isNull():
+                return pixmap.scaled(size, size,
+                                     QtCore.Qt.KeepAspectRatio,
+                                     QtCore.Qt.SmoothTransformation)
+
+    icon = QtGui.QIcon.fromTheme(name)
+    return None if icon.isNull() else icon.pixmap(size, size)
 
 
 def solviony_id_status() -> dict:
@@ -262,8 +292,38 @@ class ControlCenter(QtWidgets.QMainWindow):
         content genuinely varies by sign-in state (label text, which
         buttons show), which is easier to keep correct here than juggling
         visibility toggles on a bunch of static Designer widgets."""
-        box = QtWidgets.QGroupBox("Solviony Account")
+        # "Online Accounts", not "Solviony Account".
+        #
+        # GNOME'S OWN ONLINE ACCOUNTS PANEL CANNOT LIST THIS, and no amount of
+        # packaging changes that: libgoa-backend-1.0.so compiles its provider
+        # list in (exchange, fedora, imap_smtp, kerberos, owncloud,
+        # windows_live on this image -- read out of the library with strings)
+        # and ships no plugin, config or drop-in directory to register another.
+        # Verified again on a running install before writing this.
+        #
+        # So the panel people are looking for is built here instead, named the
+        # same thing, reachable from the app grid through its own
+        # "Online Accounts" launcher.
+        box = QtWidgets.QGroupBox("Online Accounts")
         layout = QtWidgets.QVBoxLayout()
+
+        provider_row = QtWidgets.QHBoxLayout()
+        self.accountIconLabel = QtWidgets.QLabel()
+        pixmap = provider_pixmap("solviony-cloud", 48)
+        if pixmap is not None:
+            self.accountIconLabel.setPixmap(pixmap)
+        provider_row.addWidget(self.accountIconLabel)
+
+        name_col = QtWidgets.QVBoxLayout()
+        title = QtWidgets.QLabel("<b>Solviony Cloud</b>")
+        name_col.addWidget(title)
+        self.accountProviderSub = QtWidgets.QLabel(
+            "Drive, Solvy and the App Store")
+        self.accountProviderSub.setStyleSheet("color: gray; font-size: 11px;")
+        name_col.addWidget(self.accountProviderSub)
+        provider_row.addLayout(name_col)
+        provider_row.addStretch(1)
+        layout.addLayout(provider_row)
 
         self.accountStatusLabel = QtWidgets.QLabel("")
         self.accountStatusLabel.setWordWrap(True)
@@ -276,6 +336,31 @@ class ControlCenter(QtWidgets.QMainWindow):
         self.accountNoteLabel.setWordWrap(True)
         self.accountNoteLabel.setStyleSheet("color: gray; font-size: 11px;")
         layout.addWidget(self.accountNoteLabel)
+
+        # SOLVIONY CLOUD, WITH ACTUAL FACTS.
+        #
+        # "Solviony Cloud: connected" answers the least interesting question
+        # about an account. There was nowhere in the OS to see how much
+        # storage is used, what plan it is on, or when it last synced.
+        self.cloudStorageBar = QtWidgets.QProgressBar()
+        self.cloudStorageBar.setTextVisible(True)
+        self.cloudStorageBar.setRange(0, 100)
+        self.cloudStorageBar.setFormat("Storage: checking…")
+        layout.addWidget(self.cloudStorageBar)
+
+        self.cloudDetailLabel = QtWidgets.QLabel("")
+        self.cloudDetailLabel.setWordWrap(True)
+        self.cloudDetailLabel.setStyleSheet("color: gray; font-size: 11px;")
+        layout.addWidget(self.cloudDetailLabel)
+
+        cloud_row = QtWidgets.QHBoxLayout()
+        self.cloudOpenBtn = QtWidgets.QPushButton("Open Solviony Cloud")
+        self.cloudOpenBtn.clicked.connect(self.open_cloud_files)
+        cloud_row.addWidget(self.cloudOpenBtn)
+        self.cloudWebBtn = QtWidgets.QPushButton("Manage on the web")
+        self.cloudWebBtn.clicked.connect(self.open_cloud_web)
+        cloud_row.addWidget(self.cloudWebBtn)
+        layout.addLayout(cloud_row)
 
         button_row = QtWidgets.QHBoxLayout()
         self.accountConnectBtn = QtWidgets.QPushButton("Connect Solviony ID")
@@ -299,6 +384,7 @@ class ControlCenter(QtWidgets.QMainWindow):
         central_layout.insertWidget(insert_at, box)
 
     def refresh_account(self):
+        self.refresh_cloud()
         status = solviony_id_status()
 
         if status.get("authenticated"):
@@ -331,6 +417,68 @@ class ControlCenter(QtWidgets.QMainWindow):
             self.accountNoteLabel.setText(
                 current + " Warning: secure storage isn't reachable right now."
             )
+
+    def refresh_cloud(self):
+        """Fetch Cloud account facts on a worker thread.
+
+        A network call on the GUI thread froze the first-boot wizard for 40
+        seconds when Solviony ID did it; not repeating that here.
+        """
+        import threading
+
+        def worker():
+            try:
+                import cloud_panel
+                data = cloud_panel.account()
+            except Exception as exc:  # noqa: BLE001
+                data = {"ok": False, "error": str(exc)}
+            QtCore.QMetaObject.invokeMethod(
+                self, "_apply_cloud", QtCore.Qt.QueuedConnection,
+                QtCore.Q_ARG(str, json.dumps(data)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @QtCore.pyqtSlot(str)
+    def _apply_cloud(self, payload: str):
+        try:
+            data = json.loads(payload)
+        except ValueError:
+            return
+
+        for widget in (self.cloudOpenBtn, self.cloudWebBtn):
+            widget.setVisible(bool(data.get("ok")))
+
+        if not data.get("ok"):
+            self.cloudStorageBar.setVisible(False)
+            if data.get("error") == "not_signed_in":
+                self.cloudDetailLabel.setText(
+                    "Sign in with Solviony ID to use Solviony Cloud.")
+            else:
+                self.cloudDetailLabel.setText(
+                    f"Solviony Cloud is unreachable right now ({data.get('error')}).")
+            return
+
+        self.cloudStorageBar.setVisible(True)
+        percent = int(round(min(1.0, data.get("fraction", 0.0)) * 100))
+        self.cloudStorageBar.setValue(percent)
+        self.cloudStorageBar.setFormat(
+            f"Storage: {data['used_human']} of {data['quota_human']} used ({percent}%)")
+
+        bits = [f"Plan: {data.get('tier') or 'Free'}"]
+        if data.get("devices") is not None:
+            bits.append(f"Devices syncing: {data['devices']}")
+        if data.get("last_sync"):
+            bits.append(f"Last sync: {data['last_sync'][:10]}")
+        self.cloudDetailLabel.setText("   ·   ".join(bits))
+
+    def open_cloud_files(self):
+        """Open the Cloud drive in Files, via the scheme solvionyx-files
+        registers for it."""
+        run_cmd(["/usr/share/solvionyx/files/solvionyx-files.py",
+                 "solviony-cloud:///"], silent=True)
+
+    def open_cloud_web(self):
+        run_cmd(["xdg-open", "https://cloud.solviony.com"], silent=True)
 
     def connect_account(self):
         try:

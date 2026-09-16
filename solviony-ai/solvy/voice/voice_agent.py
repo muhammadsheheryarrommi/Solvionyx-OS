@@ -8,7 +8,7 @@ service.
 
 Pipeline, entirely local except the one explicit opt-in:
   1. Continuously read 80ms mic frames (openWakeWord's required chunk size).
-  2. Run each frame through WakeWordEngine (openWakeWord, local ONNX model,
+  2. Run each frame through SolvyWakeWord (vosk, restricted grammar, local,
      no network calls -- see wakeword_engine.py's own docstring for the
      honest wake-phrase caveat).
   3. On detection: show a visible notification that the mic is live (the
@@ -45,9 +45,22 @@ import numpy as np
 import pyaudio
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wakeword_engine import FRAME_SAMPLES, SAMPLE_RATE, WakeWordEngine, DEFAULT_WAKE_PHRASE_DISPLAY_NAME
+# WAKE WORD IS VOSK NOW, NOT openWakeWord.
+#
+# openWakeWord only detects phrases it ships pretrained models for -- alexa,
+# hey_jarvis, hey_mycroft, timer, weather. There is no "Hey Solvy" model, so
+# the shipped assistant listened for "Hey Jarvis" while every surface in the
+# product told people to say "Hey Solvy". vosk was already here for
+# speech-to-text, already had a model on disk, and accepts a restricted
+# grammar, so it recognises the real phrase with no second model and no
+# training pipeline. See solvy_wakeword.py.
+from solvy_wakeword import (
+    FRAME_SAMPLES, SAMPLE_RATE, SolvyWakeWord, WakeWordUnavailable,
+    DEFAULT_WAKE_PHRASE_DISPLAY_NAME,
+)
 from stt_engine import STTEngine, cloud_stt_enabled, transcribe_cloud
 from tts_engine import TTSEngine
+import feedback
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -97,7 +110,7 @@ def _query_ai_service(prompt: str) -> str:
 class VoiceAgent:
     def __init__(self):
         self._audio = pyaudio.PyAudio()
-        self._wakeword = WakeWordEngine()
+        self._wakeword = SolvyWakeWord()
         self._stt = STTEngine()
         self._tts = TTSEngine()
         self._use_cloud_stt = cloud_stt_enabled()
@@ -134,13 +147,19 @@ class VoiceAgent:
         return b"".join(chunks)
 
     def _handle_wake(self, stream) -> None:
-        _notify("Solvy", "Listening...")
+        # SOUND FIRST, AND BEFORE ANYTHING SLOW. A wake word with no
+        # acknowledgement is indistinguishable from one that is not working,
+        # which is exactly how this felt while it was listening for the wrong
+        # phrase. The chime is fire-and-forget so it cannot delay recording.
+        feedback.wake()
+        _notify("Solvy", "Listening…")
         try:
             audio_bytes = self._record_utterance(stream)
         finally:
             # Always clear the "listening" state visibly, even if
             # recording raised -- an indicator that never turns off is
             # worse than no indicator.
+            feedback.done()
             _notify("Solvy", "Done listening.")
 
         if self._use_cloud_stt:
@@ -154,9 +173,17 @@ class VoiceAgent:
             return
 
         logger.info(f"heard: {text!r}")
+        # The cloud round trip can take seconds on a cold origin; say so
+        # rather than going quiet after the "done listening" tone.
+        feedback.busy()
+        _notify("Solvy", f"“{text}”", icon="system-run")
         reply = _query_ai_service(text)
         logger.info(f"reply: {reply!r}")
-        self._tts.speak(reply)
+        # If speech is unavailable (no pyttsx3, no espeak, no audio sink) the
+        # reply still has to reach the user -- a silent assistant that also
+        # shows nothing is indistinguishable from one that did not hear.
+        if not self._tts.speak(reply):
+            _notify("Solvy", reply[:200])
 
     def run_forever(self) -> None:
         stream = self._open_stream()

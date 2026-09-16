@@ -495,3 +495,38 @@
     font-size: 11px;
     color: #4A5C68;
 }
+
+/* ---- rearranging ----
+ *
+ * A grip rather than a draggable card. Making the whole card draggable puts
+ * DND's button-press handling in front of every control inside it -- the
+ * Tasks entry, the media transport, the Quick Settings toggles -- so dragging
+ * has its own target and everything else keeps working.
+ */
+
+.solvionyx-card-grip {
+  color: rgba(18, 32, 43, 0.28);
+  padding: 2px 6px 2px 0;
+  border-radius: 6px;
+}
+
+.solvionyx-card-grip:hover,
+.solvionyx-card-grip:focus {
+  color: #2F8FE0;
+  background-color: rgba(47, 143, 224, 0.14);
+}
+
+/* The card being dragged stays in place, dimmed, until the drop is accepted:
+ * a cancelled drag then leaves the dashboard exactly as it was. */
+.solvionyx-card-dragging {
+  opacity: 110;
+}
+
+/* What follows the pointer is a plain rectangle the size of the card, not the
+ * live card -- reparenting a real card mid-drag tears it out of the layout
+ * and its timers along with it. */
+.solvionyx-card-dragghost {
+  background-color: rgba(47, 143, 224, 0.22);
+  border: 2px solid #2F8FE0;
+  border-radius: 20px;
+}

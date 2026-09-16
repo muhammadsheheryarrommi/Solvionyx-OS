@@ -299,6 +299,189 @@ else
   ok "no AppleDouble files in the extensions"
 fi
 
+# ---- the login screen actually gets the theme -------------------------------
+#
+# This is the check that would have caught weeks of a stock-grey login screen.
+# extensionSystem.js reads
+#     sessionModes: meta['session-modes'] ? meta['session-modes'] : ['user']
+# and Debian ships User Themes with NO session-modes key. It therefore defaults
+# to ['user'], is never enabled in the greeter's 'gdm' mode, and the Aurora
+# shell theme -- whose only supported delivery mechanism is that extension --
+# never reached the login or lock screen. Everything written for .login-dialog
+# was inert and nothing said so.
+UT_META="$R/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com/metadata.json"
+if grep -q '"gdm"' "$UT_META" 2>/dev/null; then
+  ok "User Themes is allowed in the gdm session mode (login screen is themed)"
+else
+  bad "User Themes has no gdm session mode — the login screen will be stock GNOME"
+fi
+if grep -q '"unlock-dialog"' "$UT_META" 2>/dev/null; then
+  ok "User Themes is allowed in unlock-dialog (lock screen is themed)"
+else
+  bad "User Themes has no unlock-dialog session mode — the lock screen will be stock"
+fi
+
+# The stylesheet references its backgrounds with a RELATIVE url(), which St
+# resolves against the stylesheet's own directory. If the images are not there,
+# the login screen falls back to a flat dark rectangle -- which is exactly what
+# shipped while the CSS used an absolute file:// URL.
+SHELL_THEME_DIR="$R/usr/share/themes/Solvionyx-Aurora/gnome-shell"
+check "greeter background sits beside gnome-shell.css" \
+  test -s "$SHELL_THEME_DIR/solvionyx-aurora-greeter.png"
+check "lock-screen background sits beside gnome-shell.css" \
+  test -s "$SHELL_THEME_DIR/solvionyx-aurora.png"
+for _u in $(grep -o 'url("[^"]*")' "$SHELL_THEME_DIR/gnome-shell.css" 2>/dev/null \
+            | sed 's/url("//;s/")//'); do
+  case "$_u" in
+    /*|file:*|resource:*)
+      bad "gnome-shell.css uses a non-relative url(): $_u" ;;
+    *)
+      check "gnome-shell.css url() resolves: $_u" test -s "$SHELL_THEME_DIR/$_u" ;;
+  esac
+done
+
+# ---- the Aurora desktop surface ---------------------------------------------
+DESKTOP="$R/usr/share/gnome-shell/extensions/solvionyx-desktop@solviony.com"
+check "desktop extension installed" test -f "$DESKTOP/extension.js"
+check "desktop stylesheet installed" test -f "$DESKTOP/stylesheet.css"
+if grep -q "solvionyx-desktop@solviony.com" \
+     "$R/usr/share/glib-2.0/schemas/01-solvionyx-ux.gschema.override" 2>/dev/null; then
+  ok "desktop extension is in enabled-extensions"
+else
+  bad "desktop extension is installed but not enabled — it will never load"
+fi
+
+# ---- login screen copy -------------------------------------------------------
+if grep -q 'The Engine behind the Vision' "$GREETER/extension.js" 2>/dev/null; then
+  ok "login screen carries the current tagline"
+else
+  bad "login screen tagline was not updated"
+fi
+if grep -q 'B R I G H T E R   T O M O R R O W' "$GREETER/extension.js" 2>/dev/null; then
+  bad "the removed strapline is still on the login screen"
+else
+  ok "the removed strapline is gone from the login screen"
+fi
+
+# ---- terminal in Aurora colours ---------------------------------------------
+TERMKEY="$R/etc/dconf/db/local.d/05-solvionyx-terminal"
+if grep -q "use-theme-colors=false" "$TERMKEY" 2>/dev/null &&
+   grep -q "background-color='#061522'" "$TERMKEY" 2>/dev/null; then
+  ok "terminal ships Aurora colours"
+else
+  bad "terminal has no Aurora colour defaults — it will be stock grey-on-white"
+fi
+
+# ---- the App Store -----------------------------------------------------------
+STORE="$R/usr/share/solvionyx/store"
+check "App Store installed" test -x "$STORE/solvionyx-store.py"
+check "App Store stylesheet installed" test -s "$STORE/solvionyx-store.css"
+check "App Store backend installed" \
+  test -x "$R/usr/lib/solvionyx/solviony-store/store_backend.py"
+check "App Store launcher installed" \
+  test -f "$R/usr/share/applications/solvionyx-store.desktop"
+# A launcher whose Icon= does not resolve shows a blank tile in the app grid.
+if ls "$R/usr/share/icons/hicolor/"*/apps/solvionyx-store.png >/dev/null 2>&1; then
+  ok "App Store icon resolves in hicolor"
+else
+  bad "App Store launcher has no icon — the app grid tile will be blank"
+fi
+# The store must never hold a route to root of its own: installs go through
+# PackageKit, which does its own polkit escalation.
+#
+# Matches a QUOTED occurrence, i.e. an argv entry, not the bare word. The
+# first version grepped for \bsudo\b and flagged the backend's own docstring
+# saying "Never sudo and never a shell" -- a check that fails on correct code
+# gets switched off, which has already happened once in this repo to the
+# extension linter.
+if grep -qE "[\"']sudo[\"']|[\"']pkexec[\"']" \
+     "$R/usr/lib/solvionyx/solviony-store/store_backend.py" 2>/dev/null; then
+  bad "the store backend invokes sudo/pkexec — installs must go via PackageKit"
+else
+  ok "the store never escalates privileges itself"
+fi
+
+# ---- no shipped link may be a dead end ---------------------------------------
+#
+# A first-run Welcome screen whose "Get Help" button 404s, or a Store button
+# that opens a browser certificate warning, is worse than not having the button.
+# Checked against the image's own files rather than a list kept somewhere else,
+# so a new dead URL cannot be added without this noticing.
+#
+# Network-dependent: skipped rather than failed when there is no route, because
+# a build machine without internet is a normal thing and a test that fails for
+# that reason gets ignored.
+if curl -fsS --max-time 20 -o /dev/null https://solviony.com 2>/dev/null; then
+  _urls="$(grep -rhoE 'https://[a-z0-9.]*solviony\.com[^"'"'"' )]*' \
+             "$R/usr/share/solvionyx/welcome-app/" \
+             "$R/usr/share/solvionyx/control-center/" \
+             "$R/etc/os-release" 2>/dev/null \
+           | sed 's/[.,\\]*$//' | sort -u)"
+  for _u in $_urls; do
+    case "$_u" in
+      *oauth*|*api/*|*appstream*) continue ;;   # endpoints, not pages
+    esac
+    # No `|| echo 000`: curl already prints %{http_code} (as 000) when it
+    # fails, so appending another produced "HTTP 000000" in the output --
+    # which reads like a corrupted status rather than "no response".
+    _code="$(curl -sS -o /dev/null -w '%{http_code}' -L --max-time 45 "$_u" 2>/dev/null)"
+    [ -n "$_code" ] || _code=000
+    if [ "$_code" = "200" ]; then
+      ok "shipped link resolves: $_u"
+    else
+      bad "shipped link is a dead end (HTTP $_code): $_u"
+    fi
+  done
+else
+  echo "    (no network — skipping shipped-link checks)"
+fi
+
+# ---- can this machine ever be updated without a reinstall? -------------------
+#
+# Not fatal on its own: every image before this one was in exactly this state.
+# But it is the difference between shipping a fix and shipping an ISO.
+SRC="$R/etc/apt/sources.list.d/solvionyx.sources"
+SRC_DISPLAY="/etc/apt/sources.list.d/solvionyx.sources"
+if [ -f "$SRC" ]; then
+  ok "Solvionyx apt source present (updates can be shipped without reinstalling)"
+  if grep -q '^Signed-By: /usr/share/keyrings/solvionyx-archive-keyring.gpg' "$SRC" 2>/dev/null; then
+    ok "apt source is scoped to the Solvionyx key with Signed-By"
+  else
+    bad "apt source has no Signed-By — its key would be trusted for every repo"
+  fi
+  check "Solvionyx archive key installed" \
+    test -s "$R/usr/share/keyrings/solvionyx-archive-keyring.gpg"
+
+  # An enabled source whose Release file 404s makes EVERY apt-get update on the
+  # machine fail, which is a permanent red error in Software Updates rather
+  # than a missing feature. So an enabled source has to be a reachable one.
+  if grep -q '^Enabled: no' "$SRC"; then
+    # Disabled was the right answer while nothing was published. Now that the
+    # repository answers, a disabled source means this image was built before
+    # the publish and cannot receive updates until someone enables it by hand.
+    # Not a failure — the image is fine — but it must not read as "all good".
+    if curl -fsS --max-time 90 -o /dev/null \
+         "$(sed -n 's/^URIs: *//p' "$SRC" | head -n1)/dists/$(sed -n 's/^Suites: *//p' "$SRC" | head -n1)/Release" 2>/dev/null; then
+      ok "apt source present but DISABLED, and the repository is live — this image"
+      echo "       predates the publish. On the installed system, once, run:"
+      echo "         sudo sed -i 's/^Enabled: no/Enabled: yes/' $SRC_DISPLAY"
+      echo "         sudo apt update && sudo apt upgrade"
+      echo "       After that upgrade the shipped source is enabled and it is automatic."
+    else
+      ok "apt source is disabled — correct while the repository is unpublished"
+    fi
+  else
+    _rel="$(sed -n 's/^URIs: *//p' "$SRC" | head -n1)/dists/$(sed -n 's/^Suites: *//p' "$SRC" | head -n1)/Release"
+    if curl -fsS --max-time 20 -o /dev/null "$_rel" 2>/dev/null; then
+      ok "apt source is enabled and its Release file is reachable"
+    else
+      bad "apt source is ENABLED but $_rel does not answer — every apt-get update on this image will fail"
+    fi
+  fi
+else
+  bad "no Solvionyx apt source — this image cannot receive Solvionyx updates"
+fi
+
 # Installing an extension does not enable it; only this key does.
 OVR="$R/usr/share/glib-2.0/schemas/01-solvionyx-ux.gschema.override"
 for uuid in user-theme@gnome-shell-extensions.gcampax.github.com \

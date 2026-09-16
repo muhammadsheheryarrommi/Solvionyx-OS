@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File Manager
+Comment=Browse your files and folders
+Exec=/usr/share/solvionyx/files/solvionyx-files.py %U
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;GTK;
+MimeType=inode/directory;
+Keywords=files;folder;browse;manager;explorer;
+StartupNotify=true
+StartupWMClass=solvionyx-files

@@ -1,0 +1,211 @@
+/*
+ * Solvionyx App Store — Aurora styling.
+ *
+ * Plain GTK 3 CSS, loaded as an APPLICATION-priority provider so it layers
+ * over the Solvionyx-Aurora theme rather than fighting it. Colours are
+ * design/AURORA-DESIGN.md's tokens written out literally: GTK 3 has
+ * @define-color, but a provider added at application priority cannot see
+ * colours defined in the theme, so repeating them is the only thing that
+ * actually works.
+ */
+
+window { background-color: #E3EDF3; }
+
+/* ---- sidebar ---- */
+
+.store-sidebar {
+  background-color: #F5FAFC;
+  border-right: 1px solid rgba(18, 32, 43, 0.10);
+}
+
+.store-brand { padding: 18px 16px 14px 16px; }
+
+.brand-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: #12202B;
+}
+
+.brand-sub {
+  font-size: 9px;
+  font-weight: 700;
+  color: #2F8FE0;
+  letter-spacing: 2px;
+}
+
+.nav-item {
+  background-image: none;
+  background-color: transparent;
+  border: none;
+  border-radius: 12px;
+  padding: 9px 14px;
+  margin: 1px 10px;
+  color: #12202B;
+  font-weight: 600;
+}
+
+.nav-item:hover { background-color: rgba(47, 143, 224, 0.12); }
+
+.nav-badge {
+  background-color: #2F8FE0;
+  color: #FFFFFF;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.sidebar-footer { padding: 14px 16px 16px 16px; }
+
+.footer-line {
+  font-size: 8px;
+  font-weight: 700;
+  color: rgba(74, 92, 104, 0.65);
+  letter-spacing: 1px;
+}
+
+/* ---- top bar ---- */
+
+.store-topbar {
+  padding: 14px 22px;
+  background-color: #F5FAFC;
+  border-bottom: 1px solid rgba(18, 32, 43, 0.10);
+}
+
+.store-search {
+  border-radius: 999px;
+  padding: 9px 16px;
+  background-color: #FFFFFF;
+  border: 1px solid rgba(18, 32, 43, 0.12);
+  color: #12202B;
+}
+
+.store-search:focus { border-color: #2F8FE0; }
+
+/* ---- hero ---- */
+
+.store-hero {
+  background-image: linear-gradient(120deg, #2F8FE0 0%, #10BFFF 55%, #75CEEC 100%);
+  border-radius: 22px;
+  padding: 30px 32px;
+  margin: 22px 22px 6px 22px;
+}
+
+.hero-title {
+  font-size: 27px;
+  font-weight: 800;
+  color: #FFFFFF;
+}
+
+.hero-sub {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+/* ---- sections ---- */
+
+.section-heading, .page-heading {
+  font-size: 17px;
+  font-weight: 800;
+  color: #12202B;
+  margin: 20px 22px 8px 22px;
+}
+
+.page-heading { font-size: 20px; }
+
+.category-grid { margin: 0 16px; }
+
+.category-tile {
+  background-image: none;
+  background-color: #FFFFFF;
+  border: 1px solid rgba(18, 32, 43, 0.10);
+  border-radius: 16px;
+  padding: 18px 10px;
+  margin: 5px;
+}
+
+.category-tile:hover {
+  background-color: #FFFFFF;
+  border-color: #2F8FE0;
+}
+
+.category-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #12202B;
+}
+
+/* ---- app cards ---- */
+
+.app-card {
+  background-color: #FFFFFF;
+  border: 1px solid rgba(18, 32, 43, 0.10);
+  border-radius: 16px;
+  padding: 14px 16px;
+  margin-left: 22px;
+  margin-right: 22px;
+}
+
+.app-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #12202B;
+}
+
+.app-summary {
+  font-size: 12px;
+  color: #4A5C68;
+}
+
+.install-button {
+  background-image: none;
+  background-color: #2F8FE0;
+  color: #FFFFFF;
+  border: none;
+  border-radius: 999px;
+  padding: 7px 22px;
+  font-weight: 700;
+}
+
+.install-button:hover { background-color: #1F79C8; }
+
+.installed-button {
+  background-image: none;
+  background-color: rgba(63, 201, 122, 0.16);
+  color: #237A47;
+  border: none;
+  border-radius: 999px;
+  padding: 7px 18px;
+  font-weight: 700;
+}
+
+/* ---- collections ---- */
+
+.collection-row {
+  background-color: #FFFFFF;
+  border: 1px solid rgba(18, 32, 43, 0.10);
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin: 4px 22px;
+}
+
+.collection-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #12202B;
+}
+
+.collection-sub {
+  font-size: 11px;
+  color: #4A5C68;
+}
+
+/* ---- status line ---- */
+
+.status-line {
+  font-size: 11px;
+  color: #4A5C68;
+  padding: 7px 22px;
+  background-color: #F5FAFC;
+  border-top: 1px solid rgba(18, 32, 43, 0.10);
+}

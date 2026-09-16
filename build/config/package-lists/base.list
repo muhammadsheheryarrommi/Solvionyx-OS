@@ -57,3 +57,10 @@ calamares-settings-debian
 # System roles
 task-laptop
 task-desktop
+
+# Network time. Debian 12 does NOT install this by default, and without it
+# the clock free-runs: after a VM suspend the system clock fell 9h behind
+# the (correct) RTC and apt rejected EVERY repository, Debian's included,
+# with "Release file ... is not valid yet". TLS and token expiry fail the
+# same way, less legibly.
+systemd-timesyncd

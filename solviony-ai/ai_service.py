@@ -29,6 +29,7 @@ import logging
 from collections import deque
 import socket
 import socketserver
+import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
@@ -79,12 +80,69 @@ def _runtime_dir():
 # there is deliberately no persistence layer for this yet.
 MAX_HISTORY_TURNS = 10
 
-SYSTEM_PROMPT = (
-    "You are Solvy, the built-in AI assistant for Solvionyx OS, a Debian-based "
-    "Linux distribution made by Solviony Inc. You run locally as a background "
-    "service on the user's own machine. Be concise and helpful. If asked what "
-    "OS you're running on, say Solvionyx OS, not a generic answer."
+# THE OLD PROMPT TOLD SOLVY IT COULD NOT DO ANYTHING, and it believed it.
+# Asked to open solviony.com it answered "I can't browse the web or navigate
+# to sites myself -- I run locally on your machine without internet access",
+# which was a faithful reading of a prompt that described a passive service
+# and listed no capabilities at all. The model was not wrong; the prompt was.
+SYSTEM_PROMPT_BASE = (
+    "You are Solvy, the built-in assistant for Solvionyx OS, a Debian-based "
+    "Linux distribution made by Solviony Inc. You are part of the operating "
+    "system, not a website, and you can act on this machine through the "
+    "actions listed below. Be concise. If asked what OS this is, say "
+    "Solvionyx OS."
 )
+
+# The action vocabulary, described to the model. Keep in step with
+# actions.ACTION_NAMES -- a name advertised here but missing there simply
+# produces a refusal, which is a confusing way to learn about a typo.
+SYSTEM_ACTION_HELP = """
+You can perform actions on this computer. When the user asks for something an
+action covers, reply with ONLY this JSON object and no other text:
+
+{"solvy_action": "<name>", "args": {...}}
+
+Available actions:
+  open_url        {"url": "https://example.com"}   open a web address
+  launch_app      {"app": "Firefox"}               start an installed app
+  open_folder     {"path": "~/Documents"}          open a folder in Files
+  system_info     {}                               report OS, memory, disk, uptime
+  set_volume      {"percent": 40}                  set output volume 0-100
+  lock_screen     {}                               lock the session
+  take_screenshot {}                               save a screenshot to Pictures
+  open_settings   {}                               open Solvionyx Settings
+
+Rules:
+- Use an action only when the user is asking you to DO the thing. "How do I
+  change the volume?" is a question; "turn it down" is an action.
+- Only name an application that appears in the installed list below.
+- If no action fits, just answer normally. Never invent an action name.
+"""
+
+
+def build_system_prompt() -> str:
+    """The full system message: who Solvy is, what it can do, and where it is.
+
+    Assembled per query so the machine description is current -- uptime and
+    battery are worth being right about, and a stale app list makes launch_app
+    offer things that are no longer installed.
+    """
+    try:
+        from desktop_context import summary
+        context = summary()
+    except Exception as exc:  # noqa: BLE001 -- context is an enhancement; a
+        # failure to read it must never stop the assistant answering.
+        logger.debug(f"desktop context unavailable: {exc}")
+        context = ""
+
+    parts = [SYSTEM_PROMPT_BASE, SYSTEM_ACTION_HELP]
+    if context:
+        parts.append("This machine right now:\n" + context)
+    return "\n\n".join(parts)
+
+
+# Kept for the Gemini path below, which builds its own turn structure.
+SYSTEM_PROMPT = SYSTEM_PROMPT_BASE
 
 # Solviony's own domain, not a third party -- this is a privacy-branded OS,
 # and "is the network up" doesn't need to leak a request to Google to answer.
@@ -105,7 +163,7 @@ class ConversationHistory:
         self._turns.append((prompt, reply))
 
     def as_openai_messages(self) -> list[dict]:
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        messages = [{"role": "system", "content": build_system_prompt()}]
         for prompt, reply in self._turns:
             messages.append({"role": "user", "content": prompt})
             messages.append({"role": "assistant", "content": reply})
@@ -116,7 +174,7 @@ class ConversationHistory:
         # this API version -- prepended as the first user-authored turn
         # instead, which is Google's own documented workaround for models
         # that predate a dedicated system_instruction field.
-        contents = [{"role": "user", "parts": [{"text": SYSTEM_PROMPT}]}]
+        contents = [{"role": "user", "parts": [{"text": build_system_prompt()}]}]
         for prompt, reply in self._turns:
             contents.append({"role": "user", "parts": [{"text": prompt}]})
             contents.append({"role": "model", "parts": [{"text": reply}]})
@@ -127,21 +185,37 @@ class AIService:
     """Minimal AI service handler"""
 
     def __init__(self):
+        # DELIBERATELY CHEAP. This runs at import time (RequestHandler binds
+        # `ai_service` as a class attribute), which means it runs before main()
+        # has bound the socket -- so anything slow here delays the one thing
+        # every Solvy front end uses to decide the service is alive.
+        #
+        # _solviony_available() reads the user's keyring, which is libsecret
+        # over the session bus. At the moment a user unit reaches
+        # default.target, gnome-keyring may not be up yet, and a D-Bus call to
+        # a service that is still starting blocks rather than failing. That is
+        # a hang on the startup path, not an exception the try/except catches.
+        #
+        # So: keys only here, and the Solviony ID state is filled in on a
+        # background thread below. /status and /query both call
+        # refresh_providers() anyway, so nothing observes a stale value.
         self.providers = []
-        # Signed in to Solviony ID is enough on its own -- no key required.
-        if self._solviony_available():
-            self.providers.append('solviony')
         if OPENAI_API_KEY:
             self.providers.append('openai')
         if GEMINI_API_KEY:
             self.providers.append('gemini')
 
-        if not self.providers:
-            logger.warning(
-                "Solvy is not configured: not signed in to Solviony ID and no "
-                "OpenAI or Gemini key present. Queries will return a setup prompt.")
-
         self.history = ConversationHistory()
+
+        # One probe at a time. Without this, every request would start another
+        # thread against the same Secret Service.
+        self._probe_lock = threading.Lock()
+        self.refresh_providers()
+
+        if not self.providers:
+            logger.info(
+                "No local API key. Solviony ID sign-in is being checked in the "
+                "background; queries will use Solviony Cloud once it reports in.")
 
     @staticmethod
     def _solviony_available():
@@ -158,15 +232,47 @@ class AIService:
             return False
 
     def refresh_providers(self):
-        """Re-evaluate Solviony ID, so signing in mid-session starts working
-        without the user having to restart anything."""
-        signed_in = self._solviony_available()
-        if signed_in and 'solviony' not in self.providers:
-            self.providers.insert(0, 'solviony')
-            logger.info("Solviony ID sign-in detected; using Solviony Cloud")
-        elif not signed_in and 'solviony' in self.providers:
-            self.providers.remove('solviony')
-            logger.info("Solviony ID signed out; falling back to local keys")
+        """Re-evaluate Solviony ID WITHOUT EVER BLOCKING THE CALLER.
+
+        This used to probe the keyring inline, and request handlers called it
+        on every /status and /query. On a machine whose login keyring had
+        never been initialised, secretstorage tried to CREATE the default
+        collection, which raises a D-Bus prompt, which waits for a person to
+        click a dialog that a background service never shows. The stack, from
+        a faulthandler dump on a real install:
+
+            do_POST -> refresh_providers -> Session.token()
+              -> get_default_collection -> create_collection
+              -> exec_prompt -> select()        [forever]
+
+        http.server is SINGLE-THREADED, so that one prompt wedged every
+        request the service would ever handle. Solvy showed "Service not
+        running" and "Thinking..." with a perfectly healthy service that had
+        bound its socket and logged "Service ready".
+
+        keyring_store no longer prompts on read paths, which removes the
+        cause. This removes the whole class of problem: the probe runs on a
+        background thread, handlers read a cached answer, and no request can
+        ever wait on the Secret Service no matter how slow it becomes.
+        """
+        if self._probe_lock.acquire(blocking=False):
+            threading.Thread(target=self._probe_solviony,
+                             name="solviony-id-probe", daemon=True).start()
+
+    def _probe_solviony(self):
+        """Background: ask the keyring, update the cached provider list."""
+        try:
+            signed_in = self._solviony_available()
+            if signed_in and 'solviony' not in self.providers:
+                self.providers.insert(0, 'solviony')
+                logger.info("Solviony ID sign-in detected; using Solviony Cloud")
+            elif not signed_in and 'solviony' in self.providers:
+                self.providers.remove('solviony')
+                logger.info("Solviony ID signed out; falling back to local keys")
+        except Exception as exc:
+            logger.warning(f"Solviony ID probe failed: {exc}")
+        finally:
+            self._probe_lock.release()
 
     def query_openai(self, prompt):
         """Query OpenAI API"""
@@ -254,7 +360,10 @@ class AIService:
         """
         try:
             from solviony_id.session import Session
-            token = Session().token()
+            # CLOUD token, not the Solviony ID token. Cloud's auth:sanctum
+            # routes 401 the OAuth token, which is exactly what made every
+            # message report "cloud service could not be reached".
+            token = Session().ensure_cloud_token()
         except Exception as e:
             logger.debug(f"Solviony ID unavailable: {e}")
             return None
@@ -303,6 +412,42 @@ class AIService:
             logger.warning(f"Solviony Cloud unreachable: {e}")
             return None
 
+    def _finish(self, prompt, response, provider):
+        """Turn a model reply into a result, performing an action if it asked
+        for one.
+
+        THE MODEL NEVER RUNS ANYTHING. It names an action from a fixed table
+        and actions.py decides what that name means and builds the argv --
+        see that module's docstring. An unparseable or unknown directive is
+        treated as ordinary conversation, not as something to guess at.
+        """
+        try:
+            import actions
+            parsed = actions.parse_action(response)
+        except Exception as exc:  # noqa: BLE001 -- if the action layer cannot
+            # even be imported, answering normally is far better than failing.
+            logger.warning(f"action layer unavailable: {exc}")
+            parsed = None
+
+        if parsed is None:
+            self.history.add(prompt, response)
+            return {"status": "success", "provider": provider, "response": response}
+
+        name, args = parsed
+        ok, message = actions.execute(name, args)
+        logger.info(f"action {name} args={args} ok={ok}")
+        # The raw JSON directive must never reach the chat window, and must
+        # never enter history either -- the model would see its own protocol
+        # echoed back and start replying in JSON to everything.
+        self.history.add(prompt, message)
+        return {
+            "status": "success",
+            "provider": provider,
+            "response": message,
+            "action": name,
+            "action_ok": ok,
+        }
+
     def process_query(self, prompt):
         """Process query with available provider. Already falls back on
         ANY failure (network, bad key, rate limit, malformed response --
@@ -321,20 +466,17 @@ class AIService:
         if 'solviony' in self.providers:
             response = self.query_solviony(prompt)
             if response:
-                self.history.add(prompt, response)
-                return {"status": "success", "provider": "solviony", "response": response}
+                return self._finish(prompt, response, "solviony")
 
         if 'openai' in self.providers:
             response = self.query_openai(prompt)
             if response:
-                self.history.add(prompt, response)
-                return {"status": "success", "provider": "openai", "response": response}
+                return self._finish(prompt, response, "openai")
 
         if 'gemini' in self.providers:
             response = self.query_gemini(prompt)
             if response:
-                self.history.add(prompt, response)
-                return {"status": "success", "provider": "gemini", "response": response}
+                return self._finish(prompt, response, "gemini")
 
         # Every provider declined. Say which situation this actually is --
         # "All providers failed" tells the user nothing they can act on, and
@@ -491,36 +633,63 @@ class UnixHTTPServer(HTTPServer):
             pass
 
 
+def _probe_network():
+    """Log whether the network is up. Advisory only -- nothing waits on it.
+
+    This USED TO RUN BEFORE THE SOCKET WAS BOUND, for up to 30 seconds. That
+    is the whole reason Solvy reported "Service not running": every front end
+    decides the service is alive by connecting to the socket, and
+    solvy_endpoint.ensure_running() gives the unit ~6 seconds to produce one.
+    A service sitting in a network loop with no socket bound is, from the
+    outside, indistinguishable from a service that failed to start -- and on a
+    fresh login, when NetworkManager has not finished connecting, that is
+    exactly the state Solvy was opened in.
+
+    Nothing downstream needs the answer: every provider call does its own
+    request with its own timeout and its own fallback. So this is a log line,
+    on a daemon thread, and the socket is bound before it even starts.
+    """
+    for i in range(30):
+        try:
+            with urlopen(NETWORK_CHECK_URL, timeout=2):
+                logger.info("Network available")
+                return
+        except Exception:
+            if i == 0:
+                logger.info("Waiting for network...")
+            time.sleep(1)
+    logger.warning("Network not available; provider calls will fail until it is")
+
+
 def main():
     """Main service entry point"""
     logger.info("Starting Solvionyx AI Service...")
     sock_path = os.path.join(_runtime_dir(), "solvionyx-ai.sock")
     logger.info(f"Socket: {sock_path}")
-    logger.info(f"Configured providers: {RequestHandler.ai_service.providers}")
 
-    # Wait for network (max 30 seconds)
-    for i in range(30):
-        try:
-            with urlopen(NETWORK_CHECK_URL, timeout=2):
-                logger.info("Network available")
-                break
-        except Exception:
-            if i == 0:
-                logger.info("Waiting for network...")
-            time.sleep(1)
-    else:
-        logger.warning("Network not available, continuing anyway")
-
+    # BIND FIRST, EVERY TIME. See _probe_network() above for what happens
+    # when anything gets between process start and a listening socket.
     try:
         server = UnixHTTPServer(sock_path, RequestHandler)
-        logger.info(f"Service listening on {sock_path}")
-        logger.info("Service ready")
+    except Exception as e:
+        logger.error(f"Could not create the service socket at {sock_path}: {e}")
+        sys.exit(1)
+
+    logger.info(f"Service listening on {sock_path}")
+    logger.info("Service ready")
+
+    threading.Thread(target=_probe_network, name="network-probe",
+                     daemon=True).start()
+
+    try:
         server.serve_forever()
     except KeyboardInterrupt:
         logger.info("Service stopped by user")
     except Exception as e:
         logger.error(f"Service error: {e}")
         sys.exit(1)
+    finally:
+        server.server_close()
 
 
 if __name__ == '__main__':

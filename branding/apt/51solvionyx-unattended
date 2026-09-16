@@ -1,0 +1,37 @@
+// Let unattended-upgrades apply Solvionyx's own updates.
+//
+// WHY THIS FILE IS NEEDED
+// -----------------------
+// unattended-upgrades ships enabled on this image (APT::Periodic::
+// Unattended-Upgrade "1"), but Debian's default Origins-Pattern allows only
+// Debian's own archives:
+//
+//     "origin=Debian,codename=${distro_codename},label=Debian";
+//     "origin=Debian,codename=${distro_codename},label=Debian-Security";
+//     "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+//
+// Solvionyx matches none of those, so security updates from Debian applied
+// themselves while Solvionyx updates sat unapplied indefinitely -- verified on
+// a real install that stayed two releases behind with the timer running the
+// whole time.
+//
+// The pattern below is taken from what apt actually reports for this
+// repository, not from what the Release file says. `apt-cache policy` prints:
+//
+//     release o=Solvionyx,a=aurora,n=aurora,l=Solvionyx,c=main,b=amd64
+//
+// so origin/codename/label are Solvionyx/aurora/Solvionyx.
+//
+// APT CONFIG LISTS APPEND ACROSS FILES. Declaring Origins-Pattern here adds to
+// Debian's list rather than replacing it, which is why this is a separate
+// drop-in numbered after 50 rather than an edit to Debian's file -- editing
+// that file would make it a conffile conflict on every unattended-upgrades
+// upgrade.
+//
+// TO TURN THIS OFF: delete this file, or set
+//     APT::Periodic::Unattended-Upgrade "0";
+// in /etc/apt/apt.conf.d/20auto-upgrades to stop automatic upgrades entirely.
+// Nothing here forces a reboot and nothing removes packages.
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Solvionyx,codename=aurora,label=Solvionyx";
+};

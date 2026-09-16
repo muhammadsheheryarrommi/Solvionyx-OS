@@ -126,6 +126,16 @@
  * gdm3.css: this one file styles the desktop, the greeter and the lock
  * screen.
  *
+ * THAT IS ONLY TRUE BECAUSE THE BUILDER PATCHES user-theme's metadata.json.
+ * extensionSystem.js reads `sessionModes: meta['session-modes'] ?? ['user']`
+ * and refuses to enable an extension outside the modes it lists. Debian's
+ * gnome-shell-extensions ships user-theme with NO session-modes key, so it
+ * defaults to ['user'] alone and the greeter never loaded this file at all --
+ * for weeks the login screen was stock GNOME (#lockDialogGroup's #2e3436 grey
+ * plus noise-texture.png) no matter what was written here. builder_v6_ultra.sh
+ * now adds ["user", "gdm", "unlock-dialog"] to that metadata.json and fails
+ * the build if the edit does not stick.
+ *
  * Main.loadTheme() passes this file as `application_stylesheet` and keeps
  * upstream's compiled stylesheet as `default_stylesheet`, so these rules
  * layer on top of stock GNOME rather than replacing it. Anything not
@@ -146,11 +156,11 @@
  * only adds decorative actors and never touches authentication. Everything
  * below is the part that is genuinely CSS.
  *
- * The background image itself is NOT set here. The greeter draws the system
- * background from org.gnome.desktop.background in the gdm dconf profile,
- * which already points at the Aurora wallpaper and uses picture-options
- * 'zoom' -- that is what scales correctly at 1080p, 1440p and 4K without
- * distorting. `.login-dialog` only adds the dark scrim over it.
+ * The background image IS set here, and has to be. org.gnome.desktop.background
+ * in the gdm dconf profile does nothing for the greeter: layout.js's
+ * _updateBackgrounds() bails out on `Main.sessionMode.isGreeter` before it
+ * creates a single BackgroundManager, so no wallpaper actor exists to sit
+ * behind .login-dialog. See the rule below.
  *
  * Authentication, PAM, the user list, "Not listed?", session selection,
  * accessibility, keyboard layout and the power menu are all untouched. This
@@ -160,15 +170,26 @@
 /* ---- The Aurora background ----
  * The scrim is burned into this image rather than layered in CSS: St cannot
  * put a translucent background-color over a background-image on the same
- * actor, and the greeter paints nothing behind .login-dialog -- so a
- * translucent colour alone rendered as a flat dark rectangle with no
- * wallpaper at all. solvionyx-aurora-greeter.png is the Aurora wallpaper
- * blended 45% toward #061522, generated at 3840x2160 and scaled with `cover`.
+ * actor, and layout.js's _updateBackgrounds() returns early for
+ * `Main.sessionMode.isGreeter` -- verified by extracting the real file out of
+ * libgnome-shell.so -- so the greeter genuinely paints NO wallpaper behind
+ * .login-dialog. A translucent colour alone rendered as a flat dark
+ * rectangle. solvionyx-aurora-greeter.png is the Aurora wallpaper blended
+ * 45% toward #061522, generated at 3840x2160 and scaled with `cover`.
+ *
+ * RELATIVE URL, NOT file:///usr/share/backgrounds/...
+ * St resolves a relative url() against the directory of the stylesheet that
+ * declared it, which is the mechanism every shell theme on earth uses and
+ * cannot be wrong. The absolute file: form depends on St's own URI handling,
+ * which is one more thing to be right about for no gain. builder_v6_ultra.sh
+ * copies both images in beside this file and fails the build if either is
+ * missing -- a background that silently does not load is precisely the bug
+ * this replaces.
  */
 .login-dialog,
 .unlock-dialog {
   background-color: #061522;
-  background-image: url("file:///usr/share/backgrounds/solvionyx/solvionyx-aurora-greeter.png");
+  background-image: url("solvionyx-aurora-greeter.png");
   background-size: cover;
 }
 
@@ -177,7 +198,7 @@
  * session looks like the login screen instead of a blurred desktop. */
 #lockDialogGroup {
   background-color: #061522;
-  background-image: url("file:///usr/share/backgrounds/solvionyx/solvionyx-aurora.png");
+  background-image: url("solvionyx-aurora.png");
   background-size: cover;
 }
 
@@ -279,7 +300,10 @@
   selection-background-color: rgba(14, 165, 255, 0.45);
   selected-color: #FFFFFF;
   padding: 10px 18px;
-  min-width: 300px;
+  /* Narrower than the glass panel's inner width (panel padding is 32px 40px),
+     so the entry sits comfortably inside it instead of overhanging the right
+     edge -- which it did at 300px once the submit arrow widened the row. */
+  min-width: 260px;
   font-size: 15px;
 }
 

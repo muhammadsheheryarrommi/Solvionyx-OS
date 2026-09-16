@@ -180,3 +180,182 @@ tooltip {
   background-color: @aurora_ink;
   color: #FFFFFF;
 }
+
+/* ===================================================================
+ * Aurora surfaces, added 2026-09-15
+ * ===================================================================
+ *
+ * The first pass set colours on `window`, `button`, `entry` and `headerbar`
+ * and stopped. That is not enough to make a desktop read as Aurora: Adwaita
+ * paints most of its chrome with linear-gradient background-IMAGES, and a
+ * background-color underneath an opaque gradient changes nothing. A terminal
+ * or a file manager still came up as stock grey-gradient Adwaita with a
+ * slightly different accent, which is exactly the "the theme is not applied"
+ * the screenshots showed.
+ *
+ * So the rules below do two things the first pass missed: kill the gradients
+ * (`background-image: none`), and cover the surfaces an application window is
+ * actually made of -- title bar, sidebar, list rows, notebook, text view --
+ * rather than only its buttons.
+ *
+ * Still does NOT touch libadwaita apps. Settings, Files and Software compile
+ * their stylesheet into the binary and ignore this file entirely; that is a
+ * platform constraint, not an omission (CLAUDE.md, platform constraints).
+ */
+
+/* Adwaita's headerbar is a gradient, not a flat fill -- without this the
+ * background-color set further up is invisible. `:backdrop` is a separate
+ * state with its own gradient, so it needs saying twice. */
+headerbar,
+headerbar:backdrop,
+.titlebar,
+.titlebar:backdrop {
+  background-image: none;
+  background-color: @aurora_surface_raised;
+  color: @aurora_ink;
+  border-bottom: 1px solid @borders;
+  box-shadow: none;
+}
+
+headerbar:backdrop,
+.titlebar:backdrop {
+  color: @aurora_ink_muted;
+}
+
+headerbar .title {
+  font-weight: 700;
+  color: @aurora_ink;
+}
+
+headerbar .subtitle {
+  color: @aurora_ink_muted;
+}
+
+/* Rounded window corners to match radius-md on the chrome. */
+decoration {
+  border-radius: 14px 14px 0 0;
+}
+
+/* Main window body and the generic .background class GTK puts on toplevels. */
+window,
+.background,
+dialog,
+messagedialog .message-area {
+  background-color: @aurora_surface;
+  color: @aurora_ink;
+}
+
+/* Sidebars: the second most visible surface in a GNOME app after the header. */
+.sidebar,
+placessidebar,
+stacksidebar,
+.sidebar list,
+paned > separator {
+  background-color: shade(@aurora_surface, 0.97);
+  color: @aurora_ink;
+  border: none;
+}
+
+.sidebar list row:selected,
+placessidebar row:selected {
+  background-color: @aurora_accent;
+  color: #FFFFFF;
+}
+
+/* List rows: flat, rounded, Aurora hover -- not Adwaita's grey band. */
+list,
+list row {
+  background-color: transparent;
+  color: @aurora_ink;
+}
+
+list row:hover {
+  background-color: alpha(@aurora_accent, 0.10);
+}
+
+list row:selected {
+  background-color: @aurora_accent;
+  color: #FFFFFF;
+}
+
+/* Notebooks / view stacks. */
+notebook > header {
+  background-color: @aurora_surface_raised;
+  background-image: none;
+  border-color: @borders;
+}
+
+notebook > header > tabs > tab:checked {
+  box-shadow: inset 0 -3px @aurora_accent;
+  color: @aurora_ink;
+}
+
+/* Text and tree views -- the actual content area of most apps. */
+textview,
+textview text,
+treeview.view,
+iconview {
+  background-color: @aurora_surface_raised;
+  color: @aurora_ink;
+}
+
+treeview.view:selected,
+iconview:selected {
+  background-color: @aurora_accent;
+  color: #FFFFFF;
+}
+
+treeview.view header button {
+  background-image: none;
+  background-color: @aurora_surface;
+  border-radius: 0;
+}
+
+/* Toolbars, action bars, search bars, status bars: same flat raised surface
+ * as the header so a window does not stripe. */
+toolbar,
+actionbar > revealer > box,
+searchbar > revealer > box,
+statusbar,
+.toolbar {
+  background-image: none;
+  background-color: @aurora_surface_raised;
+  border-color: @borders;
+  color: @aurora_ink;
+}
+
+/* Buttons: kill the gradient here too, for the same reason as the header. */
+button,
+button:backdrop {
+  background-image: none;
+}
+
+button:disabled {
+  background-color: shade(@aurora_surface, 0.98);
+  color: alpha(@aurora_ink, 0.4);
+}
+
+/* Infobars in the Aurora palette rather than Adwaita's orange/blue. */
+infobar.info > revealer > box {
+  background-color: alpha(@aurora_accent, 0.14);
+  color: @aurora_ink;
+}
+
+infobar.warning > revealer > box {
+  background-color: rgba(224, 162, 58, 0.18);
+  color: @aurora_ink;
+}
+
+infobar.error > revealer > box {
+  background-color: rgba(224, 80, 58, 0.18);
+  color: @aurora_ink;
+}
+
+/* Links and spinners pick up the accent. */
+link, *:link {
+  color: @aurora_accent;
+}
+
+spinner {
+  color: @aurora_accent;
+}

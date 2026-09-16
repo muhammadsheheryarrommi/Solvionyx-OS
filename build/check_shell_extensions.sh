@@ -111,7 +111,23 @@ while ((info = enumerator.next_file(null)) !== null) {
         if (!ok) continue;
         scanned++;
 
-        new TextDecoder().decode(bytes).split("\n").forEach((line, i) => {
+        const source = new TextDecoder().decode(bytes);
+
+        // PARSE IT FIRST. The property check below reads the file as text, so
+        // a plain syntax error sails straight past it and is only discovered
+        // by gnome-shell at runtime -- which, for the greeter, means a login
+        // screen with no branding and a line in the journal nobody reads.
+        // new Function() compiles the source and throws on a syntax error
+        // without executing a single statement of it.
+        try {
+            new Function(source);
+        } catch (e) {
+            print(`[ERROR] ${name}/${f} does not parse`);
+            print(`        ${e}`);
+            findings++;
+        }
+
+        source.split("\n").forEach((line, i) => {
             const m = line.match(/\bthis\.([A-Za-z_][\w]*)\s*=\s*new\s+([\w.]+)\s*\(/);
             if (!m) return;
             const [, prop, cls] = m;

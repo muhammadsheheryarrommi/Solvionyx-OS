@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">
+<!--
+  The Aurora wallpaper set, as it appears in Settings > Appearance.
+
+  HOW THIS LIST IS BUILT
+  ======================
+  gnome-control-center's background panel does NOT scan a directory. It reads
+  the XML files in /usr/share/gnome-background-properties/, and shows exactly
+  what they declare. Dropping images into /usr/share/backgrounds/solvionyx/
+  puts them on disk and nowhere a user can see them, which is why the Aurora
+  wallpapers were invisible in Appearance while the Debian ones were not.
+
+  LIGHT AND DARK
+  ==============
+  <filename> is used under the light colour scheme and <filename-dark> under
+  dark, so one entry follows the system theme instead of needing two entries
+  the user has to switch by hand. Where no separate dark art exists the same
+  file is named twice, which is deliberate. Omitting <filename-dark> makes
+  GNOME fall back in ways that differ between versions, and being explicit
+  costs nothing.
+
+  pcolor/scolor are the letterbox colours behind an image that does not match
+  the screen aspect. They are set to the wallpaper's own darkest tone so the
+  edges disappear rather than framing it in stock GNOME grey.
+-->
+<wallpapers>
+
+  <wallpaper deleted="false">
+    <name>Aurora Waves</name>
+    <filename>/usr/share/backgrounds/solvionyx/aurora/aurora-waves.png</filename>
+    <filename-dark>/usr/share/backgrounds/solvionyx/aurora/aurora-waves.png</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0B3F9E</pcolor>
+    <scolor>#0B3F9E</scolor>
+  </wallpaper>
+
+  <wallpaper deleted="false">
+    <name>Aurora Liquid Light</name>
+    <filename>/usr/share/backgrounds/solvionyx/aurora/aurora-liquid-light.png</filename>
+    <filename-dark>/usr/share/backgrounds/solvionyx/aurora/aurora-liquid-light.png</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#1358C8</pcolor>
+    <scolor>#1358C8</scolor>
+  </wallpaper>
+
+  <wallpaper deleted="false">
+    <name>Aurora — Solvionyx OS</name>
+    <filename>/usr/share/backgrounds/solvionyx/aurora/aurora-branded.png</filename>
+    <filename-dark>/usr/share/backgrounds/solvionyx/aurora/aurora-branded.png</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0B3F9E</pcolor>
+    <scolor>#0B3F9E</scolor>
+  </wallpaper>
+
+  <!-- The two lakescapes are the dark end of the set: deep sky, low key, and
+       they carry the desktop overlay's light text well. -->
+  <wallpaper deleted="false">
+    <name>Aurora Lakefront City</name>
+    <filename>/usr/share/backgrounds/solvionyx/aurora/aurora-lakefront-city.png</filename>
+    <filename-dark>/usr/share/backgrounds/solvionyx/aurora/aurora-lakefront-city.png</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0A1A2F</pcolor>
+    <scolor>#0A1A2F</scolor>
+  </wallpaper>
+
+  <wallpaper deleted="false">
+    <name>Aurora Planetary Lake</name>
+    <filename>/usr/share/backgrounds/solvionyx/aurora/aurora-planetary-lake.png</filename>
+    <filename-dark>/usr/share/backgrounds/solvionyx/aurora/aurora-planetary-lake.png</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0B1730</pcolor>
+    <scolor>#0B1730</scolor>
+  </wallpaper>
+
+  <!-- ONE entry, not two. This is the pair that actually follows the system
+       light/dark setting: the light bubbles under the light scheme, the dark
+       ones under dark, switched by GNOME rather than by the user. -->
+  <wallpaper deleted="false">
+    <name>Aurora Bubbles</name>
+    <filename>/usr/share/backgrounds/solvionyx/aurora/aurora-bubbles-light.png</filename>
+    <filename-dark>/usr/share/backgrounds/solvionyx/aurora/aurora-bubbles-dark.png</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#1E9BFF</pcolor>
+    <scolor>#0A2647</scolor>
+  </wallpaper>
+
+</wallpapers>

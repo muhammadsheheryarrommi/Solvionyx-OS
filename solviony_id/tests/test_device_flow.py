@@ -156,8 +156,12 @@ class _FakeItem:
 
 
 class _FakeCollection:
-    def __init__(self):
+    def __init__(self, collection_path="/org/freedesktop/secrets/collection/login"):
         self.items: list[_FakeItem] = []
+        # Real secretstorage Collections carry this. The default here is a
+        # DURABLE path, so every pre-existing test keeps asserting what it
+        # always asserted; the ephemeral case is opted into explicitly.
+        self.collection_path = collection_path
 
     def is_locked(self):
         return False
@@ -378,6 +382,164 @@ class TestRefreshIfNeeded(unittest.TestCase):
             ok = Session().refresh_if_needed()
         self.assertFalse(ok)
 
+
+
+class TestKeyringDurability(unittest.TestCase):
+    """The in-memory `session` collection must never be treated as storage.
+
+    Regression test for the defect that made three successful sign-ins look
+    like none: gnome-keyring exposes an unlocked, writable, in-memory
+    collection even when every on-disk keyring has failed to unlock. Writing
+    the token there succeeds, and it is gone at logout.
+    """
+
+    SESSION_PATH = "/org/freedesktop/secrets/collection/session"
+
+    def test_session_collection_is_recognised_as_ephemeral(self):
+        self.assertTrue(
+            keyring_store._is_ephemeral(_FakeCollection(self.SESSION_PATH)))
+        self.assertFalse(keyring_store._is_ephemeral(_FakeCollection()))
+
+    def test_save_refuses_the_in_memory_collection(self):
+        ephemeral = _FakeCollection(self.SESSION_PATH)
+        with patch.object(keyring_store, "_collection", return_value=ephemeral):
+            with self.assertRaises(keyring_store.KeyringUnavailable) as ctx:
+                keyring_store.save({"access_token": "abc"})
+        self.assertIn("logout", str(ctx.exception))
+        self.assertEqual(ephemeral.items, [], "nothing should have been written")
+
+    def test_save_raises_when_the_write_cannot_be_read_back(self):
+        """A write the read path cannot find is a failed write, whatever the
+        Secret Service reported."""
+        class _Amnesiac(_FakeCollection):
+            def create_item(self, label, attributes, secret):
+                return _FakeItem(secret)  # accepted, never retained
+
+        with patch.object(keyring_store, "_collection", return_value=_Amnesiac()):
+            with self.assertRaises(keyring_store.KeyringUnavailable):
+                keyring_store.save({"access_token": "abc"})
+
+    def test_load_still_reads_a_token_left_in_the_session_collection(self):
+        """Older builds stored it there. Refusing to WRITE there must not
+        mean refusing to READ what is already there."""
+        ephemeral = _FakeCollection(self.SESSION_PATH)
+        ephemeral.create_item("x", {}, b'{"access_token": "legacy"}')
+        with patch.object(keyring_store, "_collection", return_value=ephemeral):
+            self.assertEqual(keyring_store.load()["access_token"], "legacy")
+
+    def test_an_unlocked_collection_wins_over_an_earlier_locked_one(self):
+        """Never prompt past a keyring that is already open.
+
+        unlock() is a D-Bus prompt. A stale locked keyring sitting on the
+        default alias must not raise a dialog when the real login keyring,
+        unlocked, is right behind it in the list.
+        """
+        class _Locked(_FakeCollection):
+            def __init__(self):
+                super().__init__("/org/freedesktop/secrets/aliases/default")
+                self.unlock_calls = 0
+
+            def is_locked(self):
+                return True
+
+            def unlock(self):
+                self.unlock_calls += 1
+
+        locked, unlocked = _Locked(), _FakeCollection()
+        with patch.object(keyring_store, "secretstorage"), \
+             patch.object(keyring_store, "_durable_collections",
+                          return_value=[locked, unlocked]):
+            chosen = keyring_store._collection(create=True)
+
+        self.assertIs(chosen, unlocked)
+        self.assertEqual(locked.unlock_calls, 0, "must not prompt to unlock")
+
+    def test_status_reports_durable_storage_separately(self):
+        with patch.object(keyring_store, "is_available", return_value=True), \
+             patch.object(keyring_store, "can_store", return_value=False), \
+             patch.object(keyring_store, "load", return_value=None):
+            data = Session().status()
+        self.assertTrue(data["secure_storage"])
+        self.assertFalse(data["durable_storage"])
+
+
+class TestCloudToken(unittest.TestCase):
+    """cloud.solviony.com takes a DIFFERENT credential from solviony.com.
+
+    Regression test for Solvy reporting "cloud service could not be reached"
+    on every message: it sent the Solviony ID OAuth access token to Cloud's
+    auth:sanctum chat route, which 401s it. The endpoint, the token and the
+    network were all fine.
+    """
+
+    def test_cloud_token_is_not_the_access_token(self):
+        stored = {"access_token": "oauth-abc", "cloud_token": "sanctum-xyz"}
+        with patch.object(keyring_store, "load", return_value=stored):
+            session = Session()
+            self.assertEqual(session.token(), "oauth-abc")
+            self.assertEqual(session.cloud_token(), "sanctum-xyz")
+
+    def test_cloud_token_never_makes_a_network_call(self):
+        """It is reachable from Solvy's provider probe, which must not block."""
+        with patch.object(keyring_store, "load",
+                          return_value={"access_token": "oauth-abc"}), \
+             patch.object(device_flow, "exchange_for_cloud_token") as exchange:
+            self.assertIsNone(Session().cloud_token())
+        exchange.assert_not_called()
+
+    def test_ensure_cloud_token_exchanges_and_persists_when_missing(self):
+        """complete_login() treats the Cloud exchange as best-effort, so a
+        signed-in session legitimately may have no cloud token."""
+        stored = {"access_token": "oauth-abc"}
+        saved = {}
+        with patch.object(keyring_store, "load", return_value=stored), \
+             patch.object(keyring_store, "save", side_effect=saved.update), \
+             patch.object(device_flow, "exchange_for_cloud_token",
+                          return_value={"token": "sanctum-new"}) as exchange:
+            self.assertEqual(Session().ensure_cloud_token(), "sanctum-new")
+        exchange.assert_called_once()
+        self.assertEqual(saved.get("cloud_token"), "sanctum-new")
+
+    def test_ensure_cloud_token_returns_the_cached_one_without_exchanging(self):
+        stored = {"access_token": "oauth-abc", "cloud_token": "sanctum-xyz"}
+        with patch.object(keyring_store, "load", return_value=stored), \
+             patch.object(device_flow, "exchange_for_cloud_token") as exchange:
+            self.assertEqual(Session().ensure_cloud_token(), "sanctum-xyz")
+        exchange.assert_not_called()
+
+    def test_one_sign_in_reaches_every_surface(self):
+        """Signing in once must sign you in everywhere.
+
+        complete_login() treats the Cloud exchange as best-effort, so a
+        genuinely signed-in account can hold an access token and no cloud
+        token. Every Cloud surface that runs off the UI thread must repair
+        that rather than reporting "not signed in" -- which is what Files,
+        Settings and the CLI all did while Solvy, the one caller that healed,
+        worked perfectly.
+        """
+        stored = {"access_token": "oauth-abc"}
+        saved = {}
+        with patch.object(keyring_store, "load", return_value=stored), \
+             patch.object(keyring_store, "save", side_effect=saved.update), \
+             patch.object(device_flow, "exchange_for_cloud_token",
+                          return_value={"token": "sanctum-new"}):
+            session = Session()
+            # The pure read still reports nothing -- it must stay non-blocking
+            # for Solvy's provider probe and the Files sidebar.
+            self.assertIsNone(session.cloud_token())
+            # The healing accessor produces one and persists it.
+            self.assertEqual(session.ensure_cloud_token(), "sanctum-new")
+        self.assertEqual(saved.get("cloud_token"), "sanctum-new")
+
+    def test_ensure_cloud_token_survives_an_unwritable_keyring(self):
+        """Usable now beats not usable at all."""
+        with patch.object(keyring_store, "load",
+                          return_value={"access_token": "oauth-abc"}), \
+             patch.object(keyring_store, "save",
+                          side_effect=keyring_store.KeyringUnavailable("locked")), \
+             patch.object(device_flow, "exchange_for_cloud_token",
+                          return_value={"token": "sanctum-new"}):
+            self.assertEqual(Session().ensure_cloud_token(), "sanctum-new")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,0 +1,162 @@
+/*
+ * Solvionyx Files — Aurora styling.
+ *
+ * Loaded at APPLICATION priority so it layers over the Solvionyx-Aurora GTK
+ * theme. Colours are design/AURORA-DESIGN.md's tokens written out literally:
+ * a provider added at application priority cannot resolve @define-color names
+ * from the theme, so repeating them is the only thing that works.
+ */
+
+window { background-color: #E3EDF3; }
+
+/* ---- sidebar ---- */
+
+.files-sidebar {
+  background-color: #F5FAFC;
+  border-right: 1px solid rgba(18, 32, 43, 0.10);
+}
+
+.files-brand { padding: 16px 16px 12px 16px; }
+
+.brand-title {
+  font-size: 17px;
+  font-weight: 800;
+  color: #12202B;
+}
+
+.brand-sub {
+  font-size: 8px;
+  font-weight: 700;
+  color: #2F8FE0;
+  letter-spacing: 2px;
+}
+
+.sidebar-heading {
+  font-size: 10px;
+  font-weight: 800;
+  color: #4A5C68;
+  letter-spacing: 1px;
+  padding: 14px 16px 5px 16px;
+}
+
+.sidebar-item {
+  background-image: none;
+  background-color: transparent;
+  border: none;
+  border-radius: 10px;
+  padding: 7px 12px;
+  margin: 1px 8px;
+  color: #12202B;
+}
+
+.sidebar-item:hover { background-color: rgba(47, 143, 224, 0.12); }
+.sidebar-item:active { background-color: rgba(47, 143, 224, 0.2); }
+
+/* ---- toolbar ---- */
+
+.files-toolbar {
+  padding: 9px 12px;
+  background-color: #F5FAFC;
+  border-bottom: 1px solid rgba(18, 32, 43, 0.10);
+}
+
+.tool-button {
+  background-image: none;
+  background-color: transparent;
+  border: none;
+  border-radius: 9px;
+  padding: 6px 8px;
+  color: #12202B;
+}
+
+.tool-button:hover { background-color: rgba(47, 143, 224, 0.14); }
+
+.pathbar { padding: 0 6px; }
+
+.crumb {
+  background-image: none;
+  background-color: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 4px 8px;
+  color: #2F5A78;
+  font-weight: 600;
+}
+
+.crumb:hover { background-color: rgba(47, 143, 224, 0.14); }
+
+.crumb-current {
+  padding: 4px 8px;
+  color: #12202B;
+  font-weight: 800;
+}
+
+.crumb-sep { color: rgba(74, 92, 104, 0.55); }
+
+.files-search {
+  border-radius: 999px;
+  padding: 5px 12px;
+  background-color: #FFFFFF;
+  border: 1px solid rgba(18, 32, 43, 0.12);
+  color: #12202B;
+}
+
+.files-search:focus { border-color: #2F8FE0; }
+
+/* ---- grid ---- */
+
+.files-grid { padding: 14px; }
+
+.file-tile {
+  background-image: none;
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  padding: 12px 6px;
+  margin: 3px;
+}
+
+.file-tile:hover {
+  background-color: rgba(47, 143, 224, 0.10);
+  border-color: rgba(47, 143, 224, 0.25);
+}
+
+.file-tile:active { background-color: rgba(47, 143, 224, 0.2); }
+
+.file-name {
+  font-size: 12px;
+  color: #12202B;
+}
+
+/* ---- list ---- */
+
+.files-list {
+  background-color: #F5FAFC;
+  color: #12202B;
+}
+
+.files-list header button {
+  background-image: none;
+  background-color: #EDF4F8;
+  border-radius: 0;
+  font-weight: 700;
+  color: #12202B;
+}
+
+.files-list:selected { background-color: #2F8FE0; color: #FFFFFF; }
+
+/* ---- status / empty ---- */
+
+.files-status {
+  font-size: 11px;
+  color: #4A5C68;
+  padding: 6px 14px;
+  background-color: #F5FAFC;
+  border-top: 1px solid rgba(18, 32, 43, 0.10);
+}
+
+.files-empty {
+  font-size: 14px;
+  color: #4A5C68;
+  padding: 60px;
+}

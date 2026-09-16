@@ -16,6 +16,7 @@ import subprocess
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from solviony_id import device_flow
 from solviony_id.session import Session
 
 _STATE_MESSAGES = {
@@ -29,6 +30,10 @@ _ERROR_MESSAGES = {
     "denied": "Sign-in was declined. You can try again or skip for now.",
     "expired": "The sign-in code expired. You can try again or skip for now.",
     "offline": "Could not reach Solviony ID. Check your connection and try again.",
+    # Sign-in worked; storing it did not. See keyring_store._is_ephemeral().
+    "storage": ("Signed in, but this device could not store the session so it "
+                "would be forgotten at logout. Open a Terminal and run:\n\n"
+                "    solviony-id doctor"),
     "error": "Something went wrong. You can try again or skip for now.",
     # No Try Again for this one: the OAuth client registration is wrong
     # server-side and retrying fails identically.
@@ -60,6 +65,35 @@ class _LoginWorker(QtCore.QThread):
             on_state=self.state_changed.emit,
         )
         self.finished_login.emit(result)
+
+
+class _CodeWorker(QtCore.QThread):
+    """Runs Session.begin_login() off the GUI thread.
+
+    It used to run ON the GUI thread. A cold solviony.com takes 36-44s to
+    hand out the first device code (measured; see
+    device_flow.DEVICE_CODE_TIMEOUT_SECONDS), so the first-boot wizard froze
+    solid for that long -- no repaint, no "not responding" escape, and no way
+    to tell a slow server from a hung application. That is the whole of the
+    "takes forever requesting a sign in code" report.
+
+    Same shape as _LoginWorker: emit, never touch the GUI thread directly.
+    """
+
+    got_code = QtCore.pyqtSignal(object)
+    failed = QtCore.pyqtSignal(str)
+
+    def __init__(self, session):
+        super().__init__()
+        self._session = session
+
+    def run(self):
+        try:
+            self.got_code.emit(self._session.begin_login())
+        except Exception as exc:  # noqa: BLE001 -- network, DNS, unexpected
+            # server shape: all mean "no code", and the user needs the same
+            # retry affordance for every one.
+            self.failed.emit(str(exc))
 
 
 class SolvionyIDPage(QtWidgets.QWizardPage):
@@ -151,14 +185,28 @@ class SolvionyIDPage(QtWidgets.QWizardPage):
         self._cleanup_qr_file()
         self.status_label.setText("Requesting a sign-in code...")
 
-        try:
-            code = self._session.begin_login()
-        except Exception as exc:  # noqa: BLE001 -- any failure here (network,
-            # unexpected server response) should show the same "couldn't
-            # reach it, try again" state, not crash the caller.
-            self._show_error(f"Could not reach Solviony ID: {exc}")
-            return
+        # Explain a long wait rather than showing the same line for a minute.
+        # A QTimer only fires if the event loop is free, which is the other
+        # half of why begin_login() had to leave the GUI thread.
+        self._slow_timer = QtCore.QTimer(self)
+        self._slow_timer.setSingleShot(True)
+        self._slow_timer.timeout.connect(
+            lambda: self.status_label.setText(device_flow.SLOW_REQUEST_HINT))
+        self._slow_timer.start(device_flow.SLOW_REQUEST_HINT_SECONDS * 1000)
 
+        self._code_worker = _CodeWorker(self._session)
+        self._code_worker.got_code.connect(self._on_code)
+        self._code_worker.failed.connect(
+            lambda msg: self._show_error(f"Could not reach Solviony ID: {msg}"))
+        self._code_worker.start()
+
+    def _stop_slow_timer(self):
+        timer = getattr(self, "_slow_timer", None)
+        if timer is not None:
+            timer.stop()
+
+    def _on_code(self, code):
+        self._stop_slow_timer()
         self.code_label.setText(code.user_code)
         self.url_label.setText(
             f"Go to {code.verification_uri} and enter this code,\n"
@@ -222,6 +270,7 @@ class SolvionyIDPage(QtWidgets.QWizardPage):
         self._show_error(_ERROR_MESSAGES.get(result.error, "Something went wrong."))
 
     def _show_error(self, message: str):
+        self._stop_slow_timer()
         self.status_label.setText(message)
         self.qr_label.clear()
         self.code_label.setText("")

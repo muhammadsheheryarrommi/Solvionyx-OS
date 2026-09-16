@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Solviony ID
+GenericName=Account
+Comment=Connect this device to your Solviony account
+Exec=/usr/libexec/solvionyx-firstrun-signin --always
+Icon=solviony-id
+Terminal=false
+Categories=Settings;X-GNOME-Settings-Panel;Network;
+Keywords=account;sign in;login;solviony;cloud;sync;
+StartupNotify=true

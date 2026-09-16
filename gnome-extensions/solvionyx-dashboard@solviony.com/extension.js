@@ -19,6 +19,7 @@ const { GObject, St, Clutter, GLib, Gio, Shell } = imports.gi;
 const Main = imports.ui.main;
 const PanelMenu = imports.ui.panelMenu;
 const ModalDialog = imports.ui.modalDialog;
+const DND = imports.ui.dnd;
 const ExtensionUtils = imports.misc.extensionUtils;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -79,12 +80,47 @@ class SolvionyxCard extends St.BoxLayout {
             y_expand: !!opts.expand,
         });
 
+        // A stable identifier for this card, used to save and restore the
+        // user's chosen order. Derived from the title rather than the class
+        // name, because GObject.registerClass rewrites class names.
+        this.cardId = opts.id || title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
         const header = new St.BoxLayout({ style_class: 'solvionyx-card-header' });
+
+        // AN EXPLICIT DRAG HANDLE, not a draggable card.
+        //
+        // Making the whole card draggable would put DND's button-press
+        // handling in front of everything inside it -- the Tasks entry, the
+        // media transport, the Quick Settings toggles. A grip means dragging
+        // is deliberate and every control keeps working normally.
+        this._grip = new St.Button({
+            style_class: 'solvionyx-card-grip',
+            can_focus: true,
+            reactive: true,
+            accessible_name: `Move the ${title} card`,
+            child: new St.Icon({ icon_name: 'list-drag-handle-symbolic', icon_size: 12 }),
+        });
+        header.add_child(this._grip);
+
         this._title = new St.Label({ text: title, style_class: 'solvionyx-card-title' });
         header.add_child(this._title);
         this._headerExtra = new St.BoxLayout({ x_expand: true, x_align: Clutter.ActorAlign.END });
         header.add_child(this._headerExtra);
         this.add_child(header);
+
+        // DND needs _delegate to find the thing being dragged. Dragging the
+        // grip moves the whole card, so the delegate is the card.
+        this._grip._delegate = this;
+        this._draggable = DND.makeDraggable(this._grip, { restoreOnSuccess: true });
+        this._draggable.connect('drag-begin', () => {
+            this.add_style_class_name('solvionyx-card-dragging');
+        });
+        this._draggable.connect('drag-end', () => {
+            this.remove_style_class_name('solvionyx-card-dragging');
+        });
+        this._draggable.connect('drag-cancelled', () => {
+            this.remove_style_class_name('solvionyx-card-dragging');
+        });
 
         // NOT `this.content`. Clutter.Actor already defines a GObject property
         // called `content`, of type ClutterContent, and St.BoxLayout inherits
@@ -98,6 +134,23 @@ class SolvionyxCard extends St.BoxLayout {
             x_expand: true,
         });
         this.add_child(this.body);
+    }
+
+    /** DND asks for the actor to drag. A snapshot keeps the real card in
+     *  place until the drop is accepted, so a cancelled drag leaves the
+     *  dashboard exactly as it was. */
+    getDragActor() {
+        const [w, h] = this.get_transformed_size();
+        return new St.Widget({
+            style_class: 'solvionyx-card solvionyx-card-dragghost',
+            width: Math.max(1, Math.round(w)),
+            height: Math.max(1, Math.round(h)),
+            opacity: 180,
+        });
+    }
+
+    getDragActorSource() {
+        return this;
     }
 
     setBadge(text) {
@@ -694,6 +747,39 @@ class SolvionyxWeatherCard extends Card {
             return;
         }
 
+        // WATCH THE KEY, do not read it once. Reading only at construction
+        // meant the card stayed on "No location set yet" after the user set
+        // one -- the same bug as the desktop card, from the same cause.
+        try {
+            this._weatherSettings = new Gio.Settings({
+                schema_id: 'org.gnome.shell.weather',
+            });
+            this._locationsId = this._weatherSettings.connect(
+                'changed::locations', () => this._rebuild());
+        } catch (e) {
+            logError(e, '[solvionyx-dashboard] watching the weather location');
+        }
+
+        this._start();
+    }
+
+    /** Build (or rebuild) from whatever the location setting now says. */
+    _rebuild() {
+        try {
+            if (this._timer) { GLib.source_remove(this._timer); this._timer = 0; }
+            if (this._info && this._updatedId) {
+                try { this._info.disconnect(this._updatedId); } catch (e) {}
+            }
+            this._info = null;
+            this._updatedId = 0;
+            this.body.destroy_all_children();
+            this._start();
+        } catch (e) {
+            logError(e, '[solvionyx-dashboard] rebuilding weather');
+        }
+    }
+
+    _start() {
         const location = this._configuredLocation();
         if (!location) {
             this._promptForLocation();
@@ -843,6 +929,11 @@ class SolvionyxWeatherCard extends Card {
 
     destroy() {
         if (this._timer) { GLib.source_remove(this._timer); this._timer = 0; }
+        if (this._weatherSettings && this._locationsId) {
+            try { this._weatherSettings.disconnect(this._locationsId); } catch (e) {}
+            this._locationsId = 0;
+        }
+        this._weatherSettings = null;
         try {
             if (this._info && this._updatedId)
                 this._info.disconnect(this._updatedId);
@@ -1166,6 +1257,19 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
         // a bug in the Card base class made all nine cards throw, the dashboard
         // opened as a bare sheet with nothing in it and no indication why. The
         // failure now shows up in the sheet where someone will actually see it.
+        // Columns are drop targets. DND looks for _delegate on the actor
+        // under the pointer, walking up until it finds one.
+        this._columns = [colLeft, colMid, colRight];
+        this._columns.forEach((col, index) => {
+            col._delegate = {
+                handleDragOver: (source) =>
+                    (source instanceof Card)
+                        ? DND.DragMotionResult.MOVE_DROP
+                        : DND.DragMotionResult.NO_DROP,
+                acceptDrop: (source) => this._moveCard(source, index),
+            };
+        });
+
         const add = (row, Klass, label) => {
             try {
                 const c = new Klass();
@@ -1193,6 +1297,7 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
             }
         };
 
+        this._addCard = add;
         add(colLeft, SystemCard, 'System');
         add(colLeft, ClockCard, 'Clock');
         add(colLeft, CalendarCard, 'Calendar');
@@ -1216,6 +1321,9 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
         columns.add_child(colMid);
         columns.add_child(colRight);
 
+        // Apply whatever arrangement the user last chose.
+        this._restoreOrder();
+
         // Scrolled, so a short screen gets a scrollbar instead of clipping the
         // bottom of the right-hand column.
         const scroller = new St.ScrollView({
@@ -1228,13 +1336,10 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
         scroller.add_actor(columns);
         sheet.add_child(scroller);
 
-        const footer = new St.BoxLayout({ style_class: 'solvionyx-sheet-footer' });
-        footer.add_child(new St.Label({
-            text: 'P E O P L E   T E C H N O L O G Y   A   B R I G H T E R   T O M O R R O W',
-            style_class: 'solvionyx-footer-line',
-            x_expand: true,
-        }));
-        sheet.add_child(footer);
+        // The sheet used to end with a "PEOPLE TECHNOLOGY A BRIGHTER TOMORROW"
+        // strapline. Removed on request: it repeated on the login screen and
+        // in Welcome, and a slogan on a system panel is noise rather than
+        // information.
 
         this.contentLayout.add_child(sheet);
 
@@ -1250,6 +1355,130 @@ class SolvionyxDashboard extends ModalDialog.ModalDialog {
         if (closeButton) {
             closeButton.x_expand = false;
             closeButton.x_align = Clutter.ActorAlign.CENTER;
+        }
+
+        // CLICK ANYWHERE OUTSIDE THE SHEET TO DISMISS IT.
+        //
+        // ModalDialog does not do this: it is built for confirmation dialogs
+        // that must be answered, so the only ways out are its buttons and
+        // Escape. The dashboard is a glanceable panel, not a question, and
+        // every comparable GNOME surface (Quick Settings, the calendar, an
+        // app menu) closes when you click away from it.
+        //
+        // The whole ModalDialog actor is reactive and spans the stage, and
+        // Clutter bubbles button presses up to it -- including presses that
+        // landed on a card -- so the handler has to decide by POSITION, not
+        // by which actor is under the pointer. Comparing against the sheet's
+        // transformed rectangle avoids depending on picking APIs that have
+        // moved between shell versions.
+        this.connect('button-press-event', (actor, event) => {
+            const [x, y] = event.get_coords();
+            const [dx, dy] = this.dialogLayout.get_transformed_position();
+            const [dw, dh] = this.dialogLayout.get_transformed_size();
+
+            if (x >= dx && x <= dx + dw && y >= dy && y <= dy + dh)
+                return Clutter.EVENT_PROPAGATE;   // inside: leave it alone
+
+            this.close(event.get_time());
+            return Clutter.EVENT_STOP;
+        });
+    }
+
+    /** Settings for this extension, or null if the schema is unavailable.
+     *  Named _orderSettings, not _settings: a Card subclass already uses
+     *  `this._settings` as a property, and a method sharing that name is a
+     *  trap for whoever moves code between the two next. */
+    _orderSettings() {
+        if (this._settingsObj !== undefined)
+            return this._settingsObj;
+        try {
+            this._settingsObj = ExtensionUtils.getSettings();
+        } catch (e) {
+            logError(e, '[solvionyx-dashboard] card order will not persist');
+            this._settingsObj = null;
+        }
+        return this._settingsObj;
+    }
+
+    /** Move a card into a column and remember it. */
+    _moveCard(card, columnIndex) {
+        try {
+            const target = this._columns[columnIndex];
+            if (!target || !(card instanceof Card))
+                return false;
+            const parent = card.get_parent();
+            if (parent === target)
+                return true;              // dropped where it already was
+            if (parent)
+                parent.remove_child(card);
+            target.add_child(card);
+            this._saveOrder();
+            return true;
+        } catch (e) {
+            logError(e, '[solvionyx-dashboard] moving a card');
+            return false;
+        }
+    }
+
+    _saveOrder() {
+        const settings = this._orderSettings();
+        if (!settings)
+            return;
+        const order = [];
+        this._columns.forEach((col, index) => {
+            for (const child of col.get_children()) {
+                if (child instanceof Card && child.cardId)
+                    order.push(`${index}|${child.cardId}`);
+            }
+        });
+        try {
+            settings.set_strv('card-order', order);
+        } catch (e) {
+            logError(e, '[solvionyx-dashboard] saving card order');
+        }
+    }
+
+    _restoreOrder() {
+        const settings = this._orderSettings();
+        if (!settings)
+            return;
+        let saved = [];
+        try {
+            saved = settings.get_strv('card-order');
+        } catch (e) {
+            return;
+        }
+        if (!saved.length)
+            return;                        // never rearranged; built-in layout
+
+        // Index the cards that actually exist right now. A saved entry naming
+        // a card this version no longer builds is ignored, and a card the
+        // saved order never heard of keeps its default place -- so neither an
+        // old nor a new layout can make a card disappear.
+        const byId = new Map();
+        for (const c of this._cards) {
+            if (c.cardId)
+                byId.set(c.cardId, c);
+        }
+
+        for (const entry of saved) {
+            const sep = entry.indexOf('|');
+            if (sep < 0)
+                continue;
+            const col = parseInt(entry.slice(0, sep), 10);
+            const id = entry.slice(sep + 1);
+            const card = byId.get(id);
+            const target = this._columns[col];
+            if (!card || !target)
+                continue;
+            try {
+                const parent = card.get_parent();
+                if (parent)
+                    parent.remove_child(card);
+                target.add_child(card);
+            } catch (e) {
+                logError(e, `[solvionyx-dashboard] restoring ${id}`);
+            }
         }
     }
 

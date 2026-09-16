@@ -33,8 +33,23 @@ name='Solvionyx-Aurora'
 # /etc/dconf/db/local.d/04-solvionyx-dock had nothing to configure and the
 # desktop fell back to GNOME's stock edge dash.
 [org.gnome.shell]
-enabled-extensions=['user-theme@gnome-shell-extensions.gcampax.github.com', 'dash-to-dock@micxgx.gmail.com', 'solvionyx-dashboard@solviony.com']
+enabled-extensions=['user-theme@gnome-shell-extensions.gcampax.github.com', 'dash-to-dock@micxgx.gmail.com', 'solvionyx-dashboard@solviony.com', 'solvionyx-desktop@solviony.com', 'solvionyx-greeter@solviony.com']
 disable-user-extensions=false
+
+# solvionyx-greeter IS in this list even though it is the LOGIN screen
+# extension, and that is not a mistake.
+#
+# The LOCK screen is not GDM. It is drawn by the logged-in user's own
+# gnome-shell in session mode 'unlock-dialog', so it reads THIS list, not
+# /etc/dconf/db/gdm.d/. With the greeter enabled only in the GDM profile, the
+# lock screen got the Aurora theme (that comes from user-theme, which is here)
+# but none of the branding -- a bare glass panel on a wallpaper, verified on a
+# real install.
+#
+# It cannot leak onto the desktop: its own metadata.json declares
+# "session-modes": ["gdm", "unlock-dialog"], and extensionSystem enables an
+# extension only in the modes it names. 'user' is absent, so listing it here
+# loads it when the screen locks and at no other time.
 
 # Dash-to-Dock's own settings are NOT duplicated here. They live in
 # /etc/dconf/db/local.d/04-solvionyx-dock, which is a dconf system database
@@ -55,3 +70,35 @@ disable-user-extensions=false
 # an unknown key inside an installed one, is skipped individually and leaves
 # the rest of the file applied -- exit 0, no --strict. So this omission is
 # about the section having no effect, not about it being dangerous.)
+
+# DO NOT SUSPEND AN IDLE DESKTOP ON AC POWER.
+#
+# GNOME's default is sleep-inactive-ac-type='suspend' after 1200s. That is a
+# laptop-on-battery default applied to everything, and on this OS it produced
+# a machine that "becomes unresponsive when you don't do anything for a
+# while" -- it had suspended, and a suspended guest does not always resume
+# cleanly. It is also the most likely source of the 9-hour clock skew that
+# broke apt on every repository: a VM's clock does not survive suspend, and
+# nothing was correcting it.
+#
+# Battery behaviour is deliberately left alone -- suspending a real laptop
+# that is running out of power is correct, and this only changes the AC case.
+# The screen still blanks and still locks; only powering the machine down is
+# disabled.
+[org.gnome.settings-daemon.plugins.power]
+sleep-inactive-ac-type='nothing'
+
+# DO NOT LOCK THE SCREEN ON IDLE.
+#
+# Asked for directly: signing in once should not mean re-authenticating to a
+# machine you never left. The screen still BLANKS on idle (idle-delay is
+# untouched, so the display still powers down and nothing is left burning in
+# or visible); it simply does not demand the password again to come back.
+#
+# THIS IS A REAL SECURITY TRADE AND IT IS DELIBERATE. An unattended machine
+# with no lock is readable by anyone who walks up to it. That is the right
+# default for a single-user desktop or a VM on someone's own laptop, and the
+# wrong one for a shared or portable machine -- Settings > Privacy > Screen
+# Lock turns it back on per user, and nothing here prevents that.
+[org.gnome.desktop.screensaver]
+lock-enabled=false

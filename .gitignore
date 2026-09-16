@@ -32,3 +32,13 @@ phase1-build.log
 # as of Milestone 2; these were never excluded before.
 __pycache__/
 *.pyc
+
+# Packaging build products. The .debs and the assembled repo are artefacts,
+# not source; rebuilding them is one command.
+packaging/out/
+packaging/repo/
+# The repo SIGNING key never belongs here -- publish-repo.sh keeps the secret
+# half in $SOLVIONYX_REPO_GNUPGHOME outside the tree and exports only the
+# public keyring into packaging/keys/. This line is belt and braces.
+packaging/**/secring*
+packaging/**/*.asc

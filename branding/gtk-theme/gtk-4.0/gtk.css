@@ -1,0 +1,110 @@
+/*
+ * Solvionyx Aurora — libadwaita recolouring.
+ *
+ * WHY THIS FILE EXISTS AND WHY IT IS NOT A THEME
+ * ----------------------------------------------
+ * Settings, Files, Software, Text Editor and Calculator are libadwaita, and
+ * libadwaita compiles its stylesheet into the binary and ignores GTK themes
+ * completely. Confirmed on the running image: gtk-theme is
+ * 'Solvionyx-Aurora' and those applications are still stock, because the
+ * setting simply does not reach them. CLAUDE.md has recorded that constraint
+ * from the start.
+ *
+ * What libadwaita DOES support is recolouring. It draws everything from a set
+ * of NAMED COLOURS, and the user stylesheet is loaded after its own, so
+ * redefining those names changes the whole application. That is the supported
+ * mechanism in libadwaita 1.x -- not a hack, and not theming.
+ *
+ * It buys colour, not layout. Rounded corners, spacing and widget shapes stay
+ * as libadwaita draws them, so these apps will look like Aurora-coloured
+ * GNOME apps rather than like the concept mockups. Getting the mockups means
+ * writing the applications, which is what solviony-store/ is and what the
+ * Files app will be.
+ *
+ * INSTALLED PER USER, because GTK 4 reads only
+ * $XDG_CONFIG_HOME/gtk-4.0/gtk.css -- there is no system-wide equivalent that
+ * GTK 4 honours. It ships in /etc/skel for new accounts and is copied into
+ * existing homes by the solvionyx-defaults package.
+ *
+ * Values are design/AURORA-DESIGN.md's tokens.
+ */
+
+/* ---- light ---- */
+
+@define-color window_bg_color        #E3EDF3;
+@define-color window_fg_color        #12202B;
+
+@define-color view_bg_color          #F5FAFC;
+@define-color view_fg_color          #12202B;
+
+@define-color headerbar_bg_color     #F5FAFC;
+@define-color headerbar_fg_color     #12202B;
+@define-color headerbar_border_color rgba(18, 32, 43, 0.12);
+@define-color headerbar_backdrop_color #EDF4F8;
+
+@define-color sidebar_bg_color       #EDF4F8;
+@define-color sidebar_fg_color       #12202B;
+@define-color sidebar_backdrop_color #E3EDF3;
+@define-color sidebar_border_color   rgba(18, 32, 43, 0.10);
+
+@define-color card_bg_color          #FFFFFF;
+@define-color card_fg_color          #12202B;
+
+@define-color popover_bg_color       #F5FAFC;
+@define-color popover_fg_color       #12202B;
+
+@define-color dialog_bg_color        #F5FAFC;
+@define-color dialog_fg_color        #12202B;
+
+/* The accent is the single most visible change: every selected row, switch,
+ * checked checkbox, progress bar and suggested-action button uses it. */
+@define-color accent_bg_color        #2F8FE0;
+@define-color accent_fg_color        #FFFFFF;
+@define-color accent_color           #1F79C8;
+
+@define-color destructive_bg_color   #E0503A;
+@define-color destructive_fg_color   #FFFFFF;
+@define-color destructive_color      #C43A25;
+
+@define-color success_bg_color       #3FC97A;
+@define-color success_fg_color       #0B2B18;
+@define-color success_color          #237A47;
+
+@define-color warning_bg_color       #E0A23A;
+@define-color warning_fg_color       #2B1D05;
+@define-color warning_color          #9A6A12;
+
+@define-color error_bg_color         #E0503A;
+@define-color error_fg_color         #FFFFFF;
+@define-color error_color            #C43A25;
+
+@define-color borders                rgba(18, 32, 43, 0.12);
+
+/* ---- dark ----
+ *
+ * libadwaita picks the dark palette itself when color-scheme is prefer-dark;
+ * these names are the dark equivalents it looks for. Defining both means one
+ * file covers the system light/dark switch with nothing to toggle by hand. */
+
+@define-color window_bg_color_dark   #0B1B2B;
+@define-color view_bg_color_dark     #0F2333;
+@define-color headerbar_bg_color_dark #10283A;
+@define-color card_bg_color_dark     #132C40;
+
+/* ---- the few shape tweaks worth making ----
+ *
+ * Kept deliberately small. libadwaita's metrics are consistent across every
+ * GNOME app, and fighting them produces something that looks broken rather
+ * than custom. */
+
+headerbar {
+  box-shadow: none;
+}
+
+button.suggested-action {
+  border-radius: 999px;
+}
+
+entry, spinbutton {
+  border-radius: 8px;
+}

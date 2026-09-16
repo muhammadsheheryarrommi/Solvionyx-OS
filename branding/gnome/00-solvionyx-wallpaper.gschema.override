@@ -1,8 +1,24 @@
+# The default desktop wallpaper.
+#
+# aurora-waves rather than one of the branded images: the desktop overlay
+# (solvionyx-desktop@solviony.com) already writes "Solvionyx OS" style
+# branding and a greeting over the top-left, and a wallpaper with its own
+# logo and tagline baked in collides with it. The plain waves also carry the
+# overlay's text far better than the old near-black gradient did, which is
+# what made the greeting on the previous build hard to read.
+#
+# picture-uri AND picture-uri-dark both point here: the waves work under both
+# colour schemes. The Aurora Bubbles entry in
+# branding/wallpapers/aurora/solvionyx-aurora.xml is the one that genuinely
+# swaps art between light and dark.
 [org.gnome.desktop.background]
-picture-uri='file:///usr/share/backgrounds/solvionyx/aurora-bg.jpg'
-picture-uri-dark='file:///usr/share/backgrounds/solvionyx/aurora-bg.jpg'
+picture-uri='file:///usr/share/backgrounds/solvionyx/aurora/aurora-waves.png'
+picture-uri-dark='file:///usr/share/backgrounds/solvionyx/aurora/aurora-planetary-lake.png'
 picture-options='zoom'
+primary-color='#0B3F9E'
+secondary-color='#0B1730'
 
 [org.gnome.desktop.screensaver]
-picture-uri='file:///usr/share/backgrounds/solvionyx/aurora-bg.jpg'
+picture-uri='file:///usr/share/backgrounds/solvionyx/aurora/aurora-planetary-lake.png'
 picture-options='zoom'
+primary-color='#0B1730'

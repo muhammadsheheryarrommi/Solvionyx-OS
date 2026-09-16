@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Solvionyx App Store
+GenericName=Software
+Comment=Discover and install apps for Solvionyx OS
+Exec=/usr/share/solvionyx/store/solvionyx-store.py
+Icon=solvionyx-store
+Terminal=false
+Categories=System;PackageManager;GTK;
+Keywords=app;store;software;install;package;
+StartupNotify=true
+StartupWMClass=solvionyx-store

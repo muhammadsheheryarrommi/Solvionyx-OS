@@ -73,11 +73,30 @@ SYSTEM_AUTOSTART = f"/etc/xdg/autostart/{AUTOSTART_NAME}"
 CONFIG_DIR = os.path.join(GLib.get_user_config_dir(), "solvionyx")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "welcome.json")
 
-SUPPORT_URL = "https://solviony.com/support"
-STORE_URL = "https://store.solviony.com"
-DOCS_URL = "https://solviony.com/docs"
-COMMUNITY_URL = "https://solviony.com/community"
-WHATS_NEW_URL = "https://solviony.com/aurora"
+# THE ONLY SOLVIONY URL VERIFIED TO WORK, 2026-09-15.
+#
+# Solvionyx OS is released at this page, and it is the one destination in this
+# file that returns HTTP 200. Everything below either 404s or throws a browser
+# certificate warning, so each one falls back here rather than sending someone
+# from a brand-new OS to an error page:
+#
+#   solviony.com/support            404
+#   solviony.com/docs               404
+#   solviony.com/community          404
+#   solviony.com/aurora             404
+#   store.solviony.com  presents the OVH default certificate
+#                       (CN=vps-eda7d376.vps.ovh.us), not one for its own name,
+#                       so every browser shows a full-page security warning
+#
+# Point the real pages at these constants once they exist -- the fallback is a
+# stopgap, not a decision that Solvionyx has no support page.
+PRODUCT_URL = "https://solviony.com/products/solvionyx-os"
+
+SUPPORT_URL = PRODUCT_URL          # was solviony.com/support (404)
+STORE_URL = PRODUCT_URL            # was store.solviony.com (bad cert)
+DOCS_URL = PRODUCT_URL             # was solviony.com/docs (404)
+COMMUNITY_URL = PRODUCT_URL        # was solviony.com/community (404)
+WHATS_NEW_URL = PRODUCT_URL        # was solviony.com/aurora (404)
 
 
 # ── helpers carried over from the Qt implementation ──────────────────────────
@@ -362,11 +381,10 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         edition.get_style_context().add_class("brand-edition")
         edition.set_xalign(0.0)
         words.pack_start(edition, False, False, 0)
-        tagline = Gtk.Label(
-            label="P E O P L E   T E C H N O L O G Y   A   B R I G H T E R   T O M O R R O W")
-        tagline.get_style_context().add_class("brand-tagline")
-        tagline.set_xalign(0.0)
-        words.pack_start(tagline, False, False, 0)
+        # No strapline under the wordmark. "PEOPLE TECHNOLOGY A BRIGHTER
+        # TOMORROW" appeared here, on the login screen and in the Dashboard at
+        # once; it was removed from all three on request. The lockup already
+        # says "Solvionyx OS / AURORA".
         row.pack_start(words, False, False, 0)
 
         row.pack_start(Gtk.Box(), True, True, 0)      # spacer
@@ -476,7 +494,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         right.pack_start(rule, False, False, 0)
 
         quote = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        q = Gtk.Label(label="More Than an OS.\nA Higher Possible.")
+        q = Gtk.Label(label="The Engine behind\nthe Vision")
         q.get_style_context().add_class("hero-quote")
         q.set_xalign(0.0)
         quote.pack_start(q, False, False, 0)
@@ -650,10 +668,8 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         line.get_style_context().add_class("footer-rule")
         line.set_valign(Gtk.Align.CENTER)
         row.pack_start(line, False, False, 0)
-        lbl = Gtk.Label(label="P E O P L E   T E C H N O L O G Y   A   B R I G H T E R   T O M O R R O W")
-        lbl.get_style_context().add_class("footer-line")
-        lbl.set_margin_end(4)
-        row.pack_start(lbl, False, False, 0)
+        # Strapline removed here too -- see the header. The rule above stays:
+        # it is what separates the footer from the cards.
         row.set_margin_top(10)
         return row
 

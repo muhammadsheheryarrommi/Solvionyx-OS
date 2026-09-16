@@ -168,7 +168,12 @@ class Session:
         try:
             keyring_store.save(data)
         except keyring_store.KeyringUnavailable:
-            return LoginResult(success=False, error="error")
+            # Distinct from "error" on purpose. The sign-in itself SUCCEEDED
+            # -- the server issued a token and it is valid. What failed is
+            # this machine's ability to remember it. Reporting that as a
+            # generic failure is what let three real sign-ins look identical
+            # to three failures.
+            return LoginResult(success=False, error="storage")
 
         notify("success")
         return LoginResult(success=True, user=profile, cloud_connected=cloud_connected)
@@ -179,8 +184,16 @@ class Session:
         """No network call -- see Milestone 2 Task 4: the background agent
         (agent.py) handles refresh; this just reports what's already
         stored. secure_storage reports honestly whether the keyring itself
-        is reachable, rather than assuming yes."""
+        is reachable, rather than assuming yes.
+
+        durable_storage is the separate, harder question: a keyring can be
+        perfectly readable and still lose the token at logout, because the
+        Secret Service always offers an in-memory `session` collection even
+        when every real keyring failed to unlock. Reporting only
+        secure_storage is why three successful sign-ins looked identical to
+        never having signed in at all."""
         secure_storage = keyring_store.is_available()
+        durable_storage = keyring_store.can_store()
         data = keyring_store.load() if secure_storage else None
 
         if not data:
@@ -190,6 +203,7 @@ class Session:
                 "name": None,
                 "cloud_connected": False,
                 "secure_storage": secure_storage,
+                "durable_storage": durable_storage,
                 "device_id": device_id(),
                 "expires_in": 0,
             }
@@ -201,6 +215,7 @@ class Session:
             "name": data.get("name"),
             "cloud_connected": bool(data.get("cloud_token")),
             "secure_storage": secure_storage,
+            "durable_storage": durable_storage,
             "device_id": data.get("device_id", device_id()),
             "expires_in": expires_in,
         }
@@ -241,8 +256,66 @@ class Session:
         return True
 
     def token(self) -> str | None:
-        """Used by Milestone 4 (Labs/Store) per its own brief: `solviony-id
-        token`. Returns the stored access token as-is -- refreshing it is
-        the agent's job (refresh_if_needed()), not this accessor's."""
+        """The SOLVIONY ID access token. Used by Milestone 4 (Labs/Store) per
+        its own brief: `solviony-id token`. Returns the stored access token
+        as-is -- refreshing it is the agent's job (refresh_if_needed()), not
+        this accessor's.
+
+        NOT accepted by cloud.solviony.com. See cloud_token()."""
         data = keyring_store.load()
         return data.get("access_token") if data else None
+
+    def cloud_token(self) -> str | None:
+        """The SOLVIONY CLOUD token. A DIFFERENT CREDENTIAL FROM token().
+
+        solviony.com issues an OAuth access token through the device flow.
+        cloud.solviony.com issues its own Sanctum token, obtained by
+        exchanging the first one at /api/auth/device-token. Every
+        `auth:sanctum` route on Cloud rejects the OAuth token with 401.
+
+        Solvy sent `token()` to Cloud's chat endpoint and therefore got 401
+        on every single message, which surfaced to the user as "Solvy's cloud
+        service could not be reached... may not be available in your region
+        yet" -- a confident, entirely wrong explanation for a bad Bearer
+        header. The two accessors are named and documented separately now
+        precisely so the next caller has to choose on purpose.
+
+        Pure read, NO NETWORK: this is reachable from Solvy's provider probe,
+        and that probe must never block. Use ensure_cloud_token() where a
+        network round trip is acceptable.
+        """
+        data = keyring_store.load()
+        return data.get("cloud_token") if data else None
+
+    def ensure_cloud_token(self) -> str | None:
+        """cloud_token(), obtaining one if the session has none.
+
+        MAKES A NETWORK CALL when the cache is empty, so never call this from
+        a probe, a constructor, or anything a service's startup waits on.
+
+        Worth doing at all because complete_login() treats the Cloud exchange
+        as best-effort -- a Cloud hiccup during sign-in must not fail the
+        whole first-boot flow -- which leaves a perfectly signed-in user with
+        no cloud token and no way to get one short of signing out and back
+        in. This repairs that on the next request instead.
+        """
+        cached = self.cloud_token()
+        if cached:
+            return cached
+
+        data = keyring_store.load()
+        access = (data or {}).get("access_token")
+        if not access:
+            return None
+
+        try:
+            cloud = device_flow.exchange_for_cloud_token(access, self.device_name)
+        except device_flow.DeviceFlowError:
+            return None
+
+        data["cloud_token"] = cloud["token"]
+        try:
+            keyring_store.save(data)
+        except keyring_store.KeyringUnavailable:
+            pass  # usable right now, just not remembered -- better than nothing
+        return data["cloud_token"]

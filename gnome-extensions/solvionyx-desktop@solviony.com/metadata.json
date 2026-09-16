@@ -1,0 +1,9 @@
+{
+  "uuid": "solvionyx-desktop@solviony.com",
+  "name": "Solvionyx Desktop",
+  "description": "The Aurora desktop: a time-aware greeting, the Ask Solvy bar, four quick-start tiles, and a glass card with the date, clock and live weather. Shown only when the desktop itself is visible.",
+  "shell-version": ["43"],
+  "session-modes": ["user"],
+  "gettext-domain": "solvionyx-desktop",
+  "url": "https://solviony.com"
+}
