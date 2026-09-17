@@ -1,0 +1,220 @@
+#!/usr/bin/python3
+"""Is this machine actually ready to play games?
+
+"Install Steam and hope" is how gaming on Linux usually gets diagnosed. Every
+piece of it can be individually present and the whole still not work: i386
+disabled so Steam's runtime cannot install, a Vulkan loader with no ICD behind
+it, llvmpipe quietly software-rendering everything at four frames a second,
+NVIDIA hardware with no driver because DKMS cannot run in an ISO build.
+
+Each check below answers one of those, reports what it actually found, and
+says what to do about it. Read-only: this never installs or changes anything.
+`--nvidia` prints the one command that does.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+GREEN, YELLOW, RED, DIM, RESET = "\033[32m", "\033[33m", "\033[31m", "\033[2m", "\033[0m"
+if not sys.stdout.isatty():
+    GREEN = YELLOW = RED = DIM = RESET = ""
+
+OK, WARN, BAD = f"{GREEN}ok{RESET}", f"{YELLOW}check{RESET}", f"{RED}missing{RESET}"
+
+
+def _run(argv, timeout=20):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+
+
+def _installed(pkg: str) -> bool:
+    result = _run(["dpkg-query", "-W", "-f=${Status}", pkg])
+    return bool(result and "install ok installed" in (result.stdout or ""))
+
+
+def check_i386() -> tuple[str, str]:
+    result = _run(["dpkg", "--print-foreign-architectures"])
+    if result and "i386" in (result.stdout or ""):
+        return OK, "32-bit support enabled"
+    return BAD, ("i386 is not enabled -- Steam's runtime cannot install.\n"
+                 "      sudo dpkg --add-architecture i386 && sudo apt update")
+
+
+def check_renderer() -> tuple[str, str]:
+    """The check that matters most and is almost never made.
+
+    A Vulkan loader, an ICD and a GPU can all be present while everything
+    still renders on the CPU. llvmpipe reports itself as a perfectly valid
+    device; it is simply thirty times too slow to play anything.
+    """
+    if not shutil.which("glxinfo"):
+        return WARN, "mesa-utils not installed, cannot read the renderer"
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        # Over SSH there is no display, which is not a fault -- say so rather
+        # than blaming a package that is present.
+        return WARN, ("no display in this session (run this in the desktop, "
+                      "not over SSH)")
+    result = _run(["glxinfo", "-B"])
+    if result and result.returncode == 0:
+        text = result.stdout or ""
+        renderer = ""
+        for line in text.splitlines():
+            if "OpenGL renderer string" in line:
+                renderer = line.split(":", 1)[1].strip()
+                break
+        if renderer:
+            if re.search(r"llvmpipe|softpipe|swrast", renderer, re.I):
+                return BAD, (f"SOFTWARE RENDERING ({renderer}).\n"
+                             "      No GPU acceleration -- games will be unplayably slow.\n"
+                             "      In a VM this usually means no GPU is passed through.")
+            return OK, renderer
+    return WARN, ("could not determine the renderer (install mesa-utils for glxinfo)")
+
+
+def check_vulkan() -> tuple[str, str]:
+    if not shutil.which("vulkaninfo"):
+        return WARN, "vulkan-tools not installed, cannot verify Vulkan"
+    result = _run(["vulkaninfo", "--summary"], timeout=30)
+    if not result or result.returncode != 0:
+        return BAD, ("Vulkan is not working. Proton needs it for most modern titles.\n"
+                     "      Check that mesa-vulkan-drivers (or your vendor driver) is installed.")
+    devices = [l.strip() for l in (result.stdout or "").splitlines()
+               if "deviceName" in l]
+    if not devices:
+        return BAD, "the Vulkan loader found no devices"
+    name = devices[0].split("=", 1)[-1].strip()
+    if re.search(r"llvmpipe|lavapipe", name, re.I):
+        return BAD, f"Vulkan is running on the CPU ({name}) -- not usable for games"
+    return OK, name
+
+
+def check_gpu_vendor() -> tuple[str, str]:
+    """NVIDIA hardware with no driver is the single most common 'why is this
+    slow' on a fresh install, because the driver cannot ship in the ISO."""
+    result = _run(["lspci", "-nn"])
+    if not result:
+        return WARN, "lspci unavailable"
+    # MATCH EVERY DISPLAY CLASS, NOT JUST VGA.
+    #
+    # "VGA compatible|3D controller" missed a real adapter on the first
+    # machine this ran on: UTM presents a virtio-gpu as PCI class 0380,
+    # "Display controller", so the tool reported "no display adapter" on a
+    # machine that plainly had one. A diagnostic that cannot see the device is
+    # worse than no diagnostic, because it sends you looking in the wrong
+    # place.
+    vga = [l for l in (result.stdout or "").splitlines()
+           if re.search(r"VGA compatible|3D controller|Display controller", l)]
+    if not vga:
+        return WARN, "no display adapter reported"
+    line = vga[0]
+
+    # Paravirtual GPUs are worth naming: they are not a missing driver, and
+    # no amount of installing things will accelerate them. Whether they
+    # accelerate at all is decided by the host.
+    if re.search(r"virtio", line, re.I):
+        return WARN, ("virtio-gpu (paravirtual).\n"
+                      "      Acceleration depends on the host exposing it. If the\n"
+                      "      renderer below says llvmpipe, this VM has no GPU and no\n"
+                      "      driver change here will alter that.")
+    if re.search(r"VMware|QXL|Cirrus|Bochs|Hyper-V|Parallels", line, re.I):
+        return WARN, ("emulated display adapter -- no hardware acceleration.\n"
+                      "      Games need a real or passed-through GPU.")
+    if re.search(r"NVIDIA", line, re.I):
+        if _installed("nvidia-driver"):
+            return OK, "NVIDIA, proprietary driver installed"
+        return BAD, ("NVIDIA hardware with no proprietary driver.\n"
+                     "      It cannot ship in the ISO: its kernel modules are built\n"
+                     "      against the running kernel, which does not exist yet at\n"
+                     "      build time. Run:  solvionyx-gaming-check --nvidia")
+    if re.search(r"AMD|ATI|Radeon", line, re.I):
+        return OK, "AMD -- Mesa, works out of the box"
+    if re.search(r"Intel", line, re.I):
+        return OK, "Intel -- Mesa, works out of the box"
+    # PCI lines are full of colons (slot, class code, vendor:device), so
+    # splitting on ":" and taking the last field returns "1050] (rev 01)".
+    # The device name is what follows the class bracket.
+    match = re.search(r"\]:\s*(.+?)(?:\s*\[[0-9a-f]{4}:[0-9a-f]{4}\])?(?:\s*\(rev.*)?$", line)
+    return WARN, (match.group(1).strip() if match else line.strip())[:70]
+
+
+def check_packages() -> list[tuple[str, str, str]]:
+    wanted = [
+        ("steam-installer", "Steam"),
+        ("obs-studio", "OBS Studio"),
+        ("gamemode", "GameMode"),
+        ("mangohud", "MangoHud"),
+        ("vulkan-tools", "Vulkan tools"),
+        ("protontricks", "Protontricks"),
+        ("lutris", "Lutris"),
+    ]
+    return [(OK if _installed(p) else BAD, label, p) for p, label in wanted]
+
+
+def check_sysctl() -> tuple[str, str]:
+    try:
+        with open("/proc/sys/vm/max_map_count") as fh:
+            value = int(fh.read().strip())
+    except (OSError, ValueError):
+        return WARN, "could not read vm.max_map_count"
+    if value >= 1048576:
+        return OK, f"vm.max_map_count = {value}"
+    return WARN, (f"vm.max_map_count = {value} (low).\n"
+                  "      Some titles crash above the default. Reboot, or:\n"
+                  "      sudo sysctl --system")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="solvionyx-gaming-check")
+    parser.add_argument("--nvidia", action="store_true",
+                        help="print the NVIDIA driver install command and exit")
+    args = parser.parse_args()
+
+    if args.nvidia:
+        print("On NVIDIA hardware, after first boot:\n")
+        print("    sudo apt update")
+        print("    sudo apt install nvidia-driver")
+        print("    sudo reboot\n")
+        print("The driver builds a kernel module against the kernel you are")
+        print("actually running, which is why it cannot be included in the ISO.")
+        return 0
+
+    print("Solvionyx OS -- gaming readiness\n")
+    problems = 0
+
+    for title, (state, detail) in (
+        ("32-bit (i386)", check_i386()),
+        ("Graphics", check_gpu_vendor()),
+        ("Renderer", check_renderer()),
+        ("Vulkan", check_vulkan()),
+        ("Kernel tuning", check_sysctl()),
+    ):
+        print(f"  {title:<16} [{state}]  {detail}")
+        if RED in state or "missing" in state:
+            problems += 1
+
+    print("\n  Software")
+    for state, label, pkg in check_packages():
+        print(f"    {label:<14} [{state}]" + ("" if "ok" in state else f"   {DIM}sudo apt install {pkg}{RESET}"))
+        if "missing" in state:
+            problems += 1
+
+    print()
+    if problems:
+        print(f"  {problems} thing(s) need attention -- see above.")
+    else:
+        print("  Ready to play.")
+    print(f"\n  {DIM}Steam Play: Steam > Settings > Compatibility >{RESET}")
+    print(f"  {DIM}\"Enable Steam Play for all other titles\"{RESET}")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

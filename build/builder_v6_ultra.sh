@@ -155,6 +155,19 @@ fi
 : "${AURORA_WALL:=}"
 
 ###############################################################################
+# PREFLIGHT: configuration that must agree before a 45-minute build starts
+###############################################################################
+# enableLuksAutomatedPartitioning lives in partition.conf; cryptsetup-initramfs
+# lives in the package list. Neither knows about the other, and the failure
+# when they disagree is invisible until someone has already encrypted their
+# disk and rebooted into an initramfs that cannot ask for the passphrase.
+# Check it in the first second of the build rather than the last.
+if [ -x "$SCRIPT_DIR/check_luks_support.sh" ]; then
+  bash "$SCRIPT_DIR/check_luks_support.sh" \
+    || fail "encrypted installs are offered but the image cannot boot them"
+fi
+
+###############################################################################
 # DIRECTORIES
 ###############################################################################
 BUILD_DIR="$HOME/solvionyx-build/solvionyx_build"
@@ -1975,6 +1988,19 @@ fi
 # SOLVIONY STORE (Milestone 4, Task 4: rebrand GNOME Software consistently)
 ###############################################################################
 if [ "$EDITION" = "gnome" ]; then
+  # THIS LAUNCHER IS NO LONGER INSTALLED.
+  #
+  # It is named "Solviony Store" and runs gnome-software. Solvionyx now ships
+  # its OWN store (solvionyx-store.desktop -> /usr/share/solvionyx/store), and
+  # having two near-identically named entries -- solviony-store.desktop and
+  # solvionyx-store.desktop, one letter apart -- meant clicking the wrong one
+  # opened a completely different application. That is exactly what happened:
+  # a bug report about "the Solviony store" turned out to be GNOME Software.
+  #
+  # The file is kept in the tree, not deleted, because it is the right
+  # fallback if the native store is ever removed from an edition.
+  log "Solviony Store: native store is the launcher; not installing the gnome-software alias"
+  if false; then
   log "Rebranding GNOME Software as Solviony Store"
   # Real gap found here: branding/store/solviony-store.desktop already
   # existed in the repo (Name=Solviony Store, Exec=gnome-software) but was
@@ -1990,6 +2016,7 @@ if [ "$EDITION" = "gnome" ]; then
   else
     log "✗ WARNING: $BRANDING_SRC/store/solviony-store.desktop not found"
   fi
+  fi   # end: gnome-software alias deliberately disabled
   chroot_sh <<'EOF'
 set -e
 if [ -f /usr/share/applications/org.gnome.Software.desktop ]; then
@@ -2363,11 +2390,29 @@ if [ "$GAMING" = "1" ]; then
   # main contrib non-free non-free-firmware are already all enabled in
   # sources.list (set earlier in this script) -- steam-installer (contrib)
   # needs no sources.list change, confirmed before writing this block.
+  # ONE DEFINITION OF "GAMING EDITION", NOT TWO.
+  #
+  # This used to list the gaming packages inline, which meant the ISO and
+  # `apt install solvionyx-gaming` could drift apart silently -- and, worse,
+  # that an already-installed machine could never become a gaming machine at
+  # all, because the entire milestone lived inside this if-block. The package
+  # now carries the dependency list, the sysctl, the GameMode and MangoHud
+  # defaults and the readiness check; this just installs it.
+  #
+  # The .deb is installed later by the package-managed block near the end of
+  # this script, along with every other solvionyx-* package. What is needed
+  # HERE is only what apt must fetch from Debian, so that the offline-built
+  # image is complete.
   sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     steam-installer \
     obs-studio \
     gamemode \
     mangohud \
+    vulkan-tools \
+    mesa-va-drivers mesa-vdpau-drivers mesa-utils \
+    protontricks \
+    lutris \
+    goverlay \
     mesa-vulkan-drivers:i386 libgl1-mesa-dri:i386 \
     2>&1" || fail "Gaming Edition package install failed"
 
@@ -3548,8 +3593,24 @@ fi
 # CRITICAL: Configure GDM autologin at boot based on boot mode
 cat > /usr/local/bin/solvionyx-gdm-config <<'EOL'
 #!/bin/bash
-# Configure GDM autologin for liveuser in both live and installer modes
+# Configure GDM autologin for liveuser in both live and installer modes.
 set -e
+
+# DO NOTHING ON AN INSTALLED SYSTEM.
+#
+# This writes AutomaticLogin=liveuser. On an installed machine there is no
+# liveuser, so GDM would try to auto-log-in an account that does not exist and
+# the login screen becomes unusable. The service was left ENABLED on installed
+# systems and only ever failed harmlessly by accident -- it ran before the root
+# filesystem was writable and could not write the file. Relying on one bug to
+# neutralise another is not a safety mechanism.
+#
+# The user is the condition, not the boot mode: liveuser exists only on the
+# live image, which is exactly when this should run.
+if ! id -u liveuser >/dev/null 2>&1; then
+    echo "solvionyx-gdm-config: no liveuser on this system; leaving GDM alone."
+    exit 0
+fi
 
 mkdir -p /etc/gdm3
 
@@ -3581,7 +3642,23 @@ cat > /etc/systemd/system/solvionyx-gdm-config.service <<'EOL'
 [Unit]
 Description=Configure GDM for Solvionyx Live/Installer Mode
 Before=gdm.service gdm3.service display-manager.service
-DefaultDependencies=no
+
+# DefaultDependencies=no WAS THE BUG. Dropping the default dependencies also
+# drops the implicit ordering after sysinit.target, so this ran while the root
+# filesystem was still read-only and failed on every single boot with
+#
+#   /usr/local/bin/solvionyx-gdm-config: line 7:
+#       /etc/gdm3/custom.conf: Read-only file system
+#
+# leaving systemd permanently "degraded". It still has to run before the
+# display manager, which the Before= above already guarantees; it does not
+# need to run before the filesystem is usable.
+After=local-fs.target
+RequiresMountsFor=/etc
+
+# Nothing to do without liveuser, and the script exits 0 in that case anyway.
+# Stating it here keeps an installed system from even starting the unit.
+ConditionPathExists=/home/liveuser
 
 [Service]
 Type=oneshot

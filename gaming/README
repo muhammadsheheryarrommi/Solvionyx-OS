@@ -1,0 +1,65 @@
+Solvionyx OS -- Gaming Edition
+==============================
+
+Installed by `apt install solvionyx-gaming`, or pre-installed on a Gaming
+Edition image. Both routes install the same package, so there is one
+definition of what Gaming Edition means rather than two that drift apart.
+
+Start here
+----------
+    solvionyx-gaming-check
+
+It reports what is actually wrong instead of leaving it to guesswork, and
+changes nothing. Most "gaming on Linux is broken" reports are one of the
+things it checks.
+
+Steam Play (Proton)
+-------------------
+Proton ships through Steam, not as an OS package. To play Windows-only
+titles: Steam -> Settings -> Compatibility -> "Enable Steam Play for all
+other titles", choose a Proton version.
+
+`protontricks` is installed for per-game Proton tweaks (missing fonts, DLL
+overrides, the usual). Run `protontricks --gui` and pick the game.
+
+Graphics drivers
+----------------
+AMD and Intel work immediately through Mesa, which is already installed.
+
+NVIDIA needs its proprietary driver, and that driver CANNOT be included in
+the image: its kernel modules are built against the kernel you are actually
+running, which does not exist while the image is being built. One time,
+after first boot:
+
+    sudo apt install nvidia-driver
+    sudo reboot
+
+`solvionyx-gaming-check` detects NVIDIA hardware and says this too.
+
+Performance
+-----------
+GameMode applies tuning ONLY while a game launched through it is running --
+CPU governor, I/O priority, screensaver inhibit -- and reverts on exit. In
+Steam, set the launch options for a game to:
+
+    gamemoderun %command%
+
+System defaults live in /etc/gamemode.ini (seeded once, never overwritten).
+
+MangoHud shows FPS, frametimes and temperatures. Per game:
+
+    mangohud %command%
+
+Toggle the overlay in-game with Shift_R+F12. Defaults are deliberately quiet
+and live in ~/.config/MangoHud/MangoHud.conf; `goverlay` is installed if you
+prefer configuring it in a window.
+
+The only permanent kernel change is vm.max_map_count (/etc/sysctl.d/
+99-solvionyx-gaming.conf), set to the value Valve ships on the Steam Deck.
+Some titles crash at the kernel default; nothing else here is tuned
+permanently, on purpose.
+
+Also installed
+--------------
+Lutris, for non-Steam games and launchers (GOG, Epic, emulators).
+OBS Studio, for capture and streaming.

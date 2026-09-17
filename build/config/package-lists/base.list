@@ -64,3 +64,14 @@ task-desktop
 # with "Release file ... is not valid yet". TLS and token expiry fail the
 # same way, less legibly.
 systemd-timesyncd
+
+# Full-disk encryption. partition.conf sets enableLuksAutomatedPartitioning,
+# which offers an encrypted install -- and an encrypted install DOES NOT BOOT
+# without these. cryptsetup-initramfs provides the initramfs hooks that ask
+# for the passphrase before the root filesystem exists; without them the
+# machine stops at an initramfs prompt with no way to unlock anything.
+#
+# build/check_luks_support.sh fails the build if the installer offers
+# encryption and these are absent.
+cryptsetup
+cryptsetup-initramfs

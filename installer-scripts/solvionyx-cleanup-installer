@@ -37,6 +37,30 @@ rm -f "${ROOT}/usr/share/applications/calamares.desktop" \
       "${ROOT}/usr/share/applications/io.calamares.calamares.desktop"
 rm -rf "${ROOT}/etc/calamares"
 
+# THE LIVE GDM AUTOLOGIN MUST NOT SURVIVE THE INSTALL.
+#
+# solvionyx-gdm-config.service writes AutomaticLogin=liveuser. There is no
+# liveuser on an installed machine, so if it ever ran successfully GDM would
+# try to auto-log-in an account that does not exist and the login screen would
+# be unusable.
+#
+# It was shipping ENABLED on installed systems. It never broke a login only
+# because it also carried DefaultDependencies=no, ran before the root
+# filesystem was writable, and failed every boot -- leaving systemd
+# permanently "degraded". Found on a real install weeks later, not in review.
+rm -f "${ROOT}/etc/systemd/system/solvionyx-gdm-config.service" \
+      "${ROOT}/etc/systemd/system/graphical.target.wants/solvionyx-gdm-config.service" \
+      "${ROOT}/usr/local/bin/solvionyx-gdm-config"
+
+# And the config it may already have written. Removing the service that writes
+# AutomaticLogin=liveuser does nothing if the line is already on disk.
+if [ -f "${ROOT}/etc/gdm3/custom.conf" ] && \
+   grep -q "AutomaticLogin=liveuser" "${ROOT}/etc/gdm3/custom.conf" 2>/dev/null; then
+    rm -f "${ROOT}/etc/gdm3/custom.conf"
+    echo "[cleanup] removed live autologin from GDM config"
+fi
+echo "[cleanup] live GDM autologin machinery removed"
+
 # The gnome-initial-setup marker belongs to the LIVE user only; the newly
 # created user must still get the first-boot welcome flow.
 NEW_USER=$(awk -F: '$3 >= 1000 && $1 != "liveuser" && $1 != "nobody" {print $1}' "${ROOT}/etc/passwd" | head -1)

@@ -1,0 +1,209 @@
+#!/usr/bin/python3
+"""Firewall status and control for Solvionyx OS.
+
+A thin, honest wrapper over ufw. It exists for two reasons:
+
+  - `ufw status` REQUIRES ROOT, so the Control Center -- which is
+    unprivileged and must stay that way -- cannot ask ufw directly. The
+    unprivileged answer comes from systemd and from ufw's own config file,
+    both of which are readable without asking for a password.
+  - Turning a firewall on for the first time is the kind of change that
+    should say what it did, not just exit 0.
+
+Read-only by default. `--enable` and `--disable` change state and ask for
+privilege through pkexec, so the prompt is the desktop's, not a sudo password
+typed into a terminal.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+UFW_CONF = "/etc/ufw/ufw.conf"
+
+# ufw lives in /usr/sbin, which is NOT on an unprivileged user's PATH on
+# Debian. shutil.which("ufw") therefore returns None for exactly the user this
+# tool reports to, and the panel said "ufw is not installed" about a machine
+# where ufw was installed, enabled and holding rules. Look where system
+# binaries actually are.
+SBIN_DIRS = ("/usr/sbin", "/sbin", "/usr/local/sbin")
+
+
+def which(name: str) -> str | None:
+    found = shutil.which(name)
+    if found:
+        return found
+    for directory in SBIN_DIRS:
+        candidate = os.path.join(directory, name)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def _run(argv, timeout=20):
+    resolved = which(argv[0])
+    if resolved:
+        argv = [resolved] + list(argv[1:])
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+
+
+def status() -> dict:
+    """{'installed', 'enabled', 'active', 'detail'} without needing root."""
+    if not which("ufw"):
+        return {"installed": False, "enabled": False, "active": False,
+                "detail": "ufw is not installed"}
+
+    # ufw.conf is world-readable and is the authority on whether ufw is meant
+    # to be on. `ufw status` would be richer and needs root; this does not.
+    enabled = False
+    try:
+        with open(UFW_CONF) as fh:
+            for line in fh:
+                if line.strip().upper().startswith("ENABLED="):
+                    enabled = line.strip().split("=", 1)[1].strip().lower() == "yes"
+                    break
+    except OSError:
+        pass
+
+    result = _run(["systemctl", "is-active", "ufw"])
+    active = bool(result and (result.stdout or "").strip() == "active")
+
+    # ENABLED=yes IS THE AUTHORITY on whether the firewall is on. ufw.service
+    # is a oneshot that reloads the saved rules at boot; a machine can be
+    # filtering correctly right now while that unit reads inactive, which is
+    # exactly the state this tool first reported as "not installed".
+    #
+    # Both are still reported, because "on now" and "on after a reboot" are
+    # different promises and only one of them is about the service.
+    if enabled and active:
+        detail = "Active -- incoming connections are blocked by default"
+    elif enabled and not active:
+        detail = ("Active now, but ufw.service is not enabled -- rules will "
+                  "not be restored after a reboot")
+    elif active and not enabled:
+        detail = "Service running but ufw reports itself disabled"
+    else:
+        detail = "Installed but switched off"
+
+    return {"installed": True, "enabled": enabled, "active": active,
+            "persistent": enabled and active, "detail": detail}
+
+
+def _ssh_in_use() -> bool:
+    """Is sshd running now, or set to run at next boot.
+
+    BOTH matter. Checking only `is-active` locks out a machine whose sshd is
+    enabled but momentarily stopped -- it comes back after reboot into a
+    firewall that drops it. Checking only `is-enabled` misses an sshd started
+    by hand, which is exactly the session someone would be running this over.
+    """
+    for query in ("is-active", "is-enabled"):
+        result = _run(["systemctl", query, "ssh"])
+        if result and (result.stdout or "").strip() in (
+                "active", "activating", "enabled", "enabled-runtime", "static"):
+            return True
+    return False
+
+
+def _elevate(args) -> int:
+    """Re-run this command as root through pkexec, so the desktop asks."""
+    if os.geteuid() == 0:
+        return -1
+    if not shutil.which("pkexec"):
+        print("pkexec is not available; run this command with sudo.", file=sys.stderr)
+        return 1
+    return subprocess.call(["pkexec", os.path.abspath(__file__)] + args)
+
+
+def enable() -> int:
+    if os.geteuid() != 0:
+        return _elevate(["--enable"])
+
+    # DO NOT LOCK ANYONE OUT OF THEIR OWN MACHINE.
+    #
+    # A default-deny policy drops inbound SSH, and on a headless or remote
+    # machine that is the connection being used to run this. Allow it FIRST,
+    # and only when sshd is actually present -- opening a port for a service
+    # that is not running would be the opposite mistake.
+    if _ssh_in_use():
+        _run(["ufw", "allow", "OpenSSH"])
+        print("Allowed inbound SSH -- sshd is present on this machine.")
+
+    # Local network discovery. Without this, printers and shared drives stop
+    # appearing, which reads as "the network broke" rather than "the firewall
+    # is doing its job".
+    _run(["ufw", "allow", "5353/udp"])
+
+    _run(["ufw", "default", "deny", "incoming"])
+    _run(["ufw", "default", "allow", "outgoing"])
+    result = _run(["ufw", "--force", "enable"], timeout=60)
+    if result and result.returncode == 0:
+        # `ufw enable` applies rules NOW and writes ENABLED=yes. It does not
+        # guarantee the unit runs at boot, and a firewall that forgets itself
+        # on reboot is worse than one you know is off.
+        _run(["systemctl", "enable", "--now", "ufw"], timeout=60)
+        print("Firewall enabled. Incoming connections are blocked by default.")
+        return 0
+    print("Could not enable the firewall.", file=sys.stderr)
+    return 1
+
+
+def disable() -> int:
+    if os.geteuid() != 0:
+        return _elevate(["--disable"])
+    result = _run(["ufw", "disable"], timeout=60)
+    if result and result.returncode == 0:
+        print("Firewall disabled. This machine now accepts incoming connections.")
+        return 0
+    return 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="solvionyx-firewall")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--enable", action="store_true")
+    group.add_argument("--disable", action="store_true")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+
+    if args.enable:
+        return enable()
+    if args.disable:
+        return disable()
+
+    state = status()
+    if args.json:
+        print(json.dumps(state))
+        return 0 if state["active"] else 1
+
+    print("Solvionyx OS firewall\n")
+    print(f"  ufw installed : {'yes' if state['installed'] else 'no'}")
+    print(f"  configured on : {'yes' if state['enabled'] else 'no'}")
+    print(f"  service       : {'running' if state['active'] else 'stopped'}")
+    print(f"\n  {state['detail']}")
+    # The advice has to match the state. "Turn it on" printed under
+    # "configured on: yes" is the tool contradicting itself in consecutive
+    # lines, which is how a diagnostic loses the reader's trust.
+    if not state["installed"]:
+        print("\n  Install it with:  sudo apt install solvionyx-security")
+    elif state["enabled"] and not state["active"]:
+        print("\n  Make it survive a reboot:  solvionyx-firewall --enable")
+    elif not state["enabled"]:
+        print("\n  Turn it on with:  solvionyx-firewall --enable")
+
+    # Exit 0 means "protected now". Persistence is reported in the text rather
+    # than folded into the exit code, so a script asking "am I filtered?" gets
+    # the answer to that question.
+    return 0 if state["enabled"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

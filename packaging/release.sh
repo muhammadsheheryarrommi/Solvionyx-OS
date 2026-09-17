@@ -135,7 +135,13 @@ BUILD_LOG="$STAGE/build.log"
 "${VM_SSH[@]}" "cd $VM_TREE && rm -rf packaging/out && bash packaging/build-packages.sh" \
   > "$BUILD_LOG" 2>&1 || { sed 's/^/    /' "$BUILD_LOG"; die "package build failed"; }
 BUILT="$(grep -c 'built ' "$BUILD_LOG")"
-[ "$BUILT" -ge 8 ] || { sed 's/^/    /' "$BUILD_LOG"; die "expected 8 packages, built $BUILT"; }
+# The floor tracks what build-packages.sh's ALL list actually contains, so
+# adding a package cannot silently stop being published while this gate keeps
+# passing on the old count.
+EXPECTED_PKGS="$(awk '/^ALL=/,/"$/' "$SCRIPT_DIR/build-packages.sh" \
+                 | tr -d 'ALL="' | tr ' ' '\n' | grep -c 'solvionyx-\|solviony-')"
+[ "${EXPECTED_PKGS:-0}" -ge 8 ] || EXPECTED_PKGS=8
+[ "$BUILT" -ge "$EXPECTED_PKGS" ] || { sed 's/^/    /' "$BUILD_LOG"; die "expected $EXPECTED_PKGS packages, built $BUILT"; }
 ok "$BUILT packages built"
 grep -q 'shipping the source enabled' "$BUILD_LOG" \
   && ok "apt source will ship ENABLED" \

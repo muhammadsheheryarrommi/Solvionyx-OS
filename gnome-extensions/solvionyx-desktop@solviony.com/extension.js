@@ -166,10 +166,22 @@ class SolvionyxDesktopLeft extends St.BoxLayout {
         // noon or 6pm. Cheap to keep honest.
         this._greetingTimer = GLib.timeout_add_seconds(
             GLib.PRIORITY_LOW, 300, () => {
+                if (this._destroyed)
+                    return GLib.SOURCE_REMOVE;
                 this._greeting.text =
                     greetingFor(GLib.DateTime.new_now_local().get_hour());
                 return GLib.SOURCE_CONTINUE;
             });
+
+        // See the note on the clock timer: a destroy() override does not run
+        // for an actor Clutter disposes as part of its parent.
+        this.connect('destroy', () => {
+            this._destroyed = true;
+            if (this._greetingTimer) {
+                GLib.source_remove(this._greetingTimer);
+                this._greetingTimer = 0;
+            }
+        });
     }
 
     _buildSolvyBar() {
@@ -367,9 +379,38 @@ class SolvionyxDesktopCard extends St.BoxLayout {
         // user can see at the same time.
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1,
                                                () => this._tick());
+
+        // CLUTTER DESTROYS CHILDREN FROM C, AND A JS destroy() OVERRIDE IS
+        // NEVER CALLED FOR THEM.
+        //
+        // disable() calls this._surface.destroy(); everything inside it is
+        // disposed by Clutter directly, so the destroy() defined further down
+        // this class simply does not run and the timer below is never removed.
+        // It then fires forever against disposed St.Labels, logging
+        //
+        //   Object St.Label ... has been already disposed
+        //   clutter_text_set_text: assertion 'CLUTTER_IS_TEXT (self)' failed
+        //
+        // once a second, for the life of the gnome-shell process -- and one
+        // more leaked timer per enable/disable cycle. That is what made the
+        // desktop progressively stop responding.
+        //
+        // The 'destroy' SIGNAL is emitted in both paths, so it is the only
+        // reliable hook. The flag makes the callback bail even if a source
+        // somehow outlives the removal.
+        this.connect('destroy', () => {
+            this._destroyed = true;
+            if (this._timer) { GLib.source_remove(this._timer); this._timer = 0; }
+            if (this._weatherTimer) {
+                GLib.source_remove(this._weatherTimer);
+                this._weatherTimer = 0;
+            }
+        });
     }
 
     _tick() {
+        if (this._destroyed)
+            return GLib.SOURCE_REMOVE;
         try {
             const now = GLib.DateTime.new_now_local();
             this._date.text = now.format('%A, %B %-e, %Y');
@@ -489,6 +530,11 @@ class SolvionyxDesktopCard extends St.BoxLayout {
         // met.no asks for no more than hourly polling, and the data does not
         // move faster than that either.
         this._weatherTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 1800, () => {
+            // this._info is nulled on destroy; calling update() on it after
+            // that is the same use-after-destroy as the clock, just half an
+            // hour apart instead of every second.
+            if (this._destroyed || !this._info)
+                return GLib.SOURCE_REMOVE;
             guarded('weather refresh', () => this._info.update());
             return GLib.SOURCE_CONTINUE;
         });

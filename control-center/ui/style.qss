@@ -1,33 +1,163 @@
-QMainWindow {
-  background: #07162a;
+/* Solvionyx Control Center -- Aurora
+ *
+ * Qt Style Sheets, not CSS. The differences that matter here:
+ *   - no flexbox, no grid: every arrangement is a real QLayout;
+ *   - box-shadow does not exist (QGraphicsDropShadowEffect does, per widget);
+ *   - a child does not inherit a parent's background, so each surface paints
+ *     its own;
+ *   - selectors are class names, objectNames (#name) and Qt properties
+ *     ([prop="value"]), which is why the Python sets properties rather than
+ *     composing class strings.
+ *
+ * Light surface, dark rail. The previous window was dark throughout, which
+ * left white system dialogs and GTK apps looking pasted on.
+ */
+
+QMainWindow, QWidget { font-family: "Cantarell", "Inter", sans-serif; }
+
+#root { background: #f4f7fb; }
+
+/* ---- sidebar ---- */
+
+#sidebar { background: #0c1a2b; }
+
+#brandName   { color: #ffffff; font-size: 17px; font-weight: 700; }
+#brandSub    { color: #8fb4d4; font-size: 11px; letter-spacing: 1px; }
+
+QToolButton#navItem {
+    color: #b9cde0;
+    background: transparent;
+    border: none;
+    border-radius: 9px;
+    padding: 9px 12px;
+    text-align: left;
+    font-size: 13px;
 }
-QLabel {
-  color: #d7e9ff;
-  font-size: 14px;
+QToolButton#navItem:hover   { background: rgba(255,255,255,0.07); color: #ffffff; }
+QToolButton#navItem:checked { background: #2f8fe0; color: #ffffff; font-weight: 600; }
+
+#navDivider { background: rgba(255,255,255,0.12); max-height: 1px; }
+#sidebarFoot { color: #6f8ba6; font-size: 10px; }
+
+/* ---- hero ---- */
+
+#hero { border-radius: 0px; }
+#heroKicker { color: #cfe6fa; font-size: 11px; letter-spacing: 3px; font-weight: 600; }
+#heroTitle  { color: #ffffff; font-size: 30px; font-weight: 800; }
+#heroSub    { color: #dce9f6; font-size: 14px; }
+#heroOs     { color: #ffffff; font-size: 15px; font-weight: 700; }
+#heroWords  { color: #cfe6fa; font-size: 12px; }
+#heroQuote  { color: #cfe6fa; font-size: 11px; font-style: italic; }
+
+/* ---- cards ---- */
+
+QFrame#card {
+    background: #ffffff;
+    border: 1px solid #e3eaf2;
+    border-radius: 14px;
 }
-QLabel#headerLabel {
-  font-size: 20px;
-  font-weight: 700;
-  padding: 14px;
+QFrame#railCard {
+    background: #ffffff;
+    border: 1px solid #e3eaf2;
+    border-radius: 12px;
 }
-QGroupBox {
-  color: #cfefff;
-  border: 1px solid rgba(207, 239, 255, 0.25);
-  border-radius: 10px;
-  margin-top: 12px;
+#cardTitle  { color: #0e2136; font-size: 14px; font-weight: 700; }
+#cardValue  { color: #0e2136; font-size: 13px; }
+#muted      { color: #6d8199; font-size: 11px; }
+#sectionTitle { color: #0e2136; font-size: 15px; font-weight: 700; }
+
+/* Status text colour follows a `state` property so Python never builds a
+ * stylesheet string by hand. */
+#statusText[state="good"] { color: #1a9d54; font-size: 13px; font-weight: 600; }
+#statusText[state="warn"] { color: #b9770e; font-size: 13px; font-weight: 600; }
+#statusText[state="bad"]  { color: #c0392b; font-size: 13px; font-weight: 600; }
+
+#tick  { color: #1a9d54; font-size: 12px; }
+#cross { color: #c0392b; font-size: 12px; }
+
+/* The coloured rounded square behind each status card's glyph. */
+#iconChip { border-radius: 12px; }
+
+/* ---- storage ---- */
+
+QProgressBar#storageBar {
+    background: #e8eef6;
+    border: none;
+    border-radius: 6px;
+    height: 12px;
+    text-align: center;
+    color: transparent;
 }
-QGroupBox::title {
-  subcontrol-origin: margin;
-  left: 10px;
-  padding: 0 6px 0 6px;
+QProgressBar#storageBar::chunk { background: #2f8fe0; border-radius: 6px; }
+
+/* ---- buttons ---- */
+
+QPushButton#primary {
+    background: #2f8fe0;
+    color: #ffffff;
+    border: none;
+    border-radius: 11px;
+    padding: 13px 16px;
+    font-size: 13px;
+    font-weight: 600;
 }
-QPushButton {
-  background: rgba(207, 239, 255, 0.10);
-  color: #d7e9ff;
-  border: 1px solid rgba(207, 239, 255, 0.25);
-  border-radius: 10px;
-  padding: 10px 12px;
+QPushButton#primary:hover { background: #1d7fd0; }
+
+QPushButton#quiet {
+    background: #ffffff;
+    color: #17324c;
+    border: 1px solid #dde6f0;
+    border-radius: 11px;
+    padding: 13px 16px;
+    font-size: 13px;
+    font-weight: 600;
 }
-QPushButton:hover {
-  background: rgba(207, 239, 255, 0.16);
+QPushButton#quiet:hover { border-color: #2f8fe0; color: #1d7fd0; }
+
+QPushButton#link {
+    background: transparent;
+    color: #1d7fd0;
+    border: none;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
 }
+QPushButton#link:hover { color: #0e5ea3; }
+
+QPushButton#rowBtn {
+    background: transparent;
+    border: none;
+    text-align: left;
+    padding: 0px;
+}
+
+/* ---- promo ---- */
+
+#promo {
+    background: #eaf3fc;
+    border: 1px solid #d3e6f8;
+    border-radius: 12px;
+}
+#promoTitle { color: #0e2136; font-size: 14px; font-weight: 700; }
+
+/* ---- footer ---- */
+
+#footer { background: #ffffff; border-top: 1px solid #e3eaf2; }
+#footText { color: #6d8199; font-size: 11px; }
+
+/* ---- form controls inside cards ---- */
+
+QComboBox {
+    background: #ffffff;
+    border: 1px solid #dde6f0;
+    border-radius: 8px;
+    padding: 5px 8px;
+    color: #17324c;
+    font-size: 12px;
+}
+QCheckBox { color: #17324c; font-size: 12px; }
+
+QScrollArea { border: none; background: transparent; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: #c8d6e5; border-radius: 5px; min-height: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0px; }

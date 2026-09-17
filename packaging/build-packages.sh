@@ -868,6 +868,15 @@ pkg_solvionyx_settings() {
       "usr/share/solvionyx/store/solvionyx-store.css" 644
     install_file "$REPO_ROOT/solviony-store/store_backend.py" \
       "usr/lib/solvionyx/solviony-store/store_backend.py" 755
+    # The store's own icon, at every size. install_binary, not install_file:
+    # install_file strips CR and would shred the PNG signature.
+    for _d in "$REPO_ROOT"/branding/solviony-store/icons/*x*; do
+      [ -d "$_d" ] || continue
+      _sz="$(basename "$_d")"
+      [ -f "$_d/solvionyx-store.png" ] || continue
+      install_binary "$_d/solvionyx-store.png" \
+        "usr/share/icons/hicolor/$_sz/apps/solvionyx-store.png" 644
+    done
     install_file "$REPO_ROOT/solviony-store/solvionyx-store.desktop" \
       "usr/share/applications/solvionyx-store.desktop" 644
     for f in "$REPO_ROOT"/solviony-store/labs_client.py \
@@ -958,6 +967,43 @@ if [ "$1" = "configure" ]; then
     # leave the clock exactly as wrong as before.
     timedatectl set-ntp true >/dev/null 2>&1 || true
 
+    # REMOVE THE DUPLICATE STORE LAUNCHER.
+    #
+    # solviony-store.desktop is named "Solviony Store" and runs
+    # gnome-software. Solvionyx ships its own store now, and two entries one
+    # letter apart -- solviony-store vs solvionyx-store -- pointing at
+    # different applications is how a user ends up reporting a bug about a
+    # store they never opened.
+    if [ -e /usr/share/applications/solviony-store.desktop ] \
+       && [ -e /usr/share/applications/solvionyx-store.desktop ]; then
+        rm -f /usr/share/applications/solviony-store.desktop
+        echo "solvionyx-defaults: removed the duplicate gnome-software store launcher" >&2
+    fi
+
+    # REMOVE LIVE-IMAGE MACHINERY FROM INSTALLED SYSTEMS.
+    #
+    # solvionyx-gdm-config.service belongs to the live ISO: it writes
+    # AutomaticLogin=liveuser. On an installed machine there is no liveuser, so
+    # if it ever succeeded GDM would try to auto-log-in an account that does
+    # not exist and the login screen would be unusable.
+    #
+    # It shipped ENABLED on installed systems and failed on every boot -- it
+    # carried DefaultDependencies=no, so it ran before the root filesystem was
+    # writable and could not create the file. Logins kept working only because
+    # one bug cancelled another, and systemd sat permanently "degraded" as a
+    # result. Found on a real install, not in review.
+    #
+    # The user is the test, not the boot mode: liveuser exists only on the live
+    # image. Never disable it there.
+    if ! id -u liveuser >/dev/null 2>&1; then
+        if systemctl is-enabled solvionyx-gdm-config.service >/dev/null 2>&1; then
+            systemctl disable --now solvionyx-gdm-config.service >/dev/null 2>&1 || true
+            echo "solvionyx-defaults: disabled the live-image GDM autologin service" >&2
+        fi
+        # Clear the failed state so `systemctl --failed` means something again.
+        systemctl reset-failed solvionyx-gdm-config.service >/dev/null 2>&1 || true
+    fi
+
     # MASK GNOME-KEYRING'S SYSTEMD USER UNITS. PAM MUST WIN THIS RACE.
     #
     # Debian starts gnome-keyring-daemon two ways at once: pam_gnome_keyring
@@ -1016,10 +1062,180 @@ EOF
 # main
 # ---------------------------------------------------------------------------
 WORK_DIR="$(mktemp -d "${TMPDIR:-/var/tmp}/solvionyx-pkg-XXXXXXXX")"
+
+# ---------------------------------------------------------------------------
+# solvionyx-gaming -- Gaming Edition, as a package rather than an ISO flavour
+# ---------------------------------------------------------------------------
+#
+# All of Milestone 6 lived inside `if [ "$GAMING" = "1" ]` in the ISO builder,
+# which meant an installed machine could never become a gaming machine: the
+# only route was reinstalling the OS. That is exactly the problem this
+# packaging system exists to end, and gaming had been left behind by it.
+#
+# NOT installed by default. `apt install solvionyx-gaming` turns any Solvionyx
+# machine into the Gaming Edition, and the GAMING=1 ISO simply pre-installs
+# the same package -- one definition of what "Gaming Edition" means instead of
+# two that drift.
+pkg_solvionyx_gaming() {
+  begin_package solvionyx-gaming
+
+  install_file "$REPO_ROOT/gaming/solvionyx-gaming-check" \
+    "usr/bin/solvionyx-gaming-check" 755
+  install_file "$REPO_ROOT/gaming/99-solvionyx-gaming.conf" \
+    "etc/sysctl.d/99-solvionyx-gaming.conf" 644
+
+  # gamemode.ini and MangoHud.conf are MASTERS here, seeded by the postinst.
+  #
+  # /etc/gamemode.ini is an administrator's file and Debian's gamemode package
+  # may or may not ship one; packaging that path risks a dpkg file conflict
+  # that would fail the install outright. Seeding it only when absent cannot
+  # conflict and cannot overwrite a config somebody already tuned.
+  install_file "$REPO_ROOT/gaming/gamemode.ini" \
+    "usr/share/solvionyx/gaming/gamemode.ini" 644
+  install_file "$REPO_ROOT/gaming/MangoHud.conf" \
+    "usr/share/solvionyx/gaming/MangoHud.conf" 644
+  install_file "$REPO_ROOT/gaming/MangoHud.conf" \
+    "etc/skel/.config/MangoHud/MangoHud.conf" 644
+
+  [ -f "$REPO_ROOT/gaming/README" ] && \
+    install_file "$REPO_ROOT/gaming/README" \
+      "usr/share/doc/solvionyx-gaming/README" 644
+  [ -f "$REPO_ROOT/gaming/solvionyx-gaming-check.desktop" ] && \
+    install_file "$REPO_ROOT/gaming/solvionyx-gaming-check.desktop" \
+      "usr/share/applications/solvionyx-gaming-check.desktop" 644
+
+  # steam-installer pulls steam-libs-i386, which drags in the whole 32-bit
+  # graphics and audio stack -- confirmed against the real dependency tree, so
+  # none of that is hand-listed here.
+  #
+  # mesa-utils is not decoration: solvionyx-gaming-check uses glxinfo to catch
+  # the failure that matters most and is almost never checked -- everything
+  # present and correct while the machine renders on the CPU.
+  control "steam-installer, obs-studio, gamemode, mangohud, vulkan-tools,
+ mesa-vulkan-drivers, mesa-va-drivers, mesa-vdpau-drivers, mesa-utils,
+ protontricks, lutris, goverlay, pciutils" \
+"Solvionyx OS Gaming Edition
+Steam, OBS Studio, Vulkan, Proton tooling and on-demand performance tuning,
+with a readiness check that reports what is actually wrong rather than
+leaving it to guesswork.
+.
+Performance tuning is applied by GameMode only while a game is running and
+reverted when it exits -- a desktop permanently in game mode is just a
+desktop with worse power behaviour. The only static kernel change is
+vm.max_map_count, the value Valve ships on the Steam Deck.
+.
+NVIDIA's proprietary driver is not included and cannot be: its kernel modules
+build against the running kernel, which does not exist during an image build.
+Run solvionyx-gaming-check on NVIDIA hardware for the one command that
+installs it."
+
+  maintainer_script postinst <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    # Apply the sysctl now rather than at the next reboot -- somebody who
+    # just installed this may well be about to launch a game.
+    sysctl --system >/dev/null 2>&1 || true
+
+    # 32-bit support. Steam cannot install its runtime without it, and
+    # enabling an architecture that is already enabled is harmless.
+    if ! dpkg --print-foreign-architectures 2>/dev/null | grep -q '^i386$'; then
+        dpkg --add-architecture i386 >/dev/null 2>&1 || true
+        echo "solvionyx-gaming: enabled i386. Run 'sudo apt update' so Steam can" >&2
+        echo "                  fetch its 32-bit runtime." >&2
+    fi
+
+    # Seed /etc/gamemode.ini only if nothing is there. Never overwrite: an
+    # existing file is the administrator's, and replacing it on every upgrade
+    # would take their tuning away.
+    if [ ! -e /etc/gamemode.ini ] && [ -f /usr/share/solvionyx/gaming/gamemode.ini ]; then
+        cp /usr/share/solvionyx/gaming/gamemode.ini /etc/gamemode.ini
+    fi
+
+    # /etc/skel reaches nobody who already has an account, which on an
+    # installed machine is everybody. Same reasoning as the libadwaita CSS.
+    if [ -f /usr/share/solvionyx/gaming/MangoHud.conf ]; then
+        for home in /home/*; do
+            [ -d "$home" ] || continue
+            owner="$(stat -c '%U' "$home" 2>/dev/null)" || continue
+            [ -n "$owner" ] || continue
+            target="$home/.config/MangoHud/MangoHud.conf"
+            [ -e "$target" ] && continue
+            mkdir -p "$(dirname "$target")" 2>/dev/null || continue
+            cp /usr/share/solvionyx/gaming/MangoHud.conf "$target" 2>/dev/null || continue
+            chown -R "$owner" "$home/.config/MangoHud" 2>/dev/null || true
+        done
+    fi
+fi
+exit 0
+EOF
+  emit_package
+}
+
+
+# ---------------------------------------------------------------------------
+# solvionyx-security -- host firewall
+# ---------------------------------------------------------------------------
+#
+# A Solvionyx install had NO PACKET FILTER AT ALL -- not ufw, not firewalld,
+# not even iptables or nftables installed. Every machine accepted whatever
+# reached it, and the Control Center's own Security card said "Not installed"
+# without anything acting on that.
+pkg_solvionyx_security() {
+  begin_package solvionyx-security
+
+  install_file "$REPO_ROOT/security/solvionyx-firewall" \
+    "usr/bin/solvionyx-firewall" 755
+
+  control "ufw" \
+"Solvionyx OS host firewall
+Enables ufw with a deny-incoming, allow-outgoing policy and reports its state
+to the Control Center.
+.
+Inbound SSH is allowed automatically WHEN AND ONLY WHEN sshd is present, so
+turning the firewall on cannot lock anyone out of a machine they administer
+remotely -- and a port is not opened for a service that is not running.
+Multicast DNS is allowed so printers and shared drives keep appearing;
+without it a working firewall reads as a broken network."
+
+  maintainer_script postinst <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    # Order matters and is not cosmetic: the SSH rule has to exist BEFORE the
+    # default policy starts dropping packets, or enabling the firewall cuts
+    # the very connection being used to enable it.
+    if [ -x /usr/bin/solvionyx-firewall ]; then
+        /usr/bin/solvionyx-firewall --enable >/dev/null 2>&1 || \
+            echo "solvionyx-security: could not enable the firewall automatically." >&2
+    fi
+fi
+exit 0
+EOF
+
+  # Removing the package must not silently leave a machine unfiltered without
+  # saying so -- but nor should it disable a firewall the administrator has
+  # since configured themselves. Say what is true and change nothing.
+  maintainer_script postrm <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    echo "solvionyx-security removed. ufw is left exactly as it is;" >&2
+    echo "check it with: sudo ufw status" >&2
+fi
+exit 0
+EOF
+  emit_package
+}
+
 mkdir -p "$OUT_DIR"
 
+# solvionyx-gaming IS BUILT, but see below -- it is not installed by default.
+# Building it is what puts it in the apt repository so that
+# `apt install solvionyx-gaming` works at all; nothing pulls it in.
 ALL="solvionyx-keyring solvionyx-theme solvionyx-shell solvionyx-welcome
-     solviony-id solvionyx-ai solvionyx-settings solvionyx-defaults"
+     solviony-id solvionyx-ai solvionyx-settings solvionyx-defaults
+     solvionyx-gaming solvionyx-security"
 
 WANTED="${*:-$ALL}"
 built=0
@@ -1033,6 +1249,8 @@ for p in $WANTED; do
     solvionyx-ai)       pkg_solvionyx_ai ;;
     solvionyx-settings) pkg_solvionyx_settings ;;
     solvionyx-defaults) pkg_solvionyx_defaults ;;
+    solvionyx-gaming)   pkg_solvionyx_gaming ;;
+    solvionyx-security) pkg_solvionyx_security ;;
     *) fail "unknown package: $p" ;;
   esac
   built=$((built + 1))

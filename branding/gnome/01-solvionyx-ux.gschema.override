@@ -36,6 +36,11 @@ name='Solvionyx-Aurora'
 enabled-extensions=['user-theme@gnome-shell-extensions.gcampax.github.com', 'dash-to-dock@micxgx.gmail.com', 'solvionyx-dashboard@solviony.com', 'solvionyx-desktop@solviony.com', 'solvionyx-greeter@solviony.com']
 disable-user-extensions=false
 
+# The dock. Solvionyx's own applications belong here -- the store especially,
+# which was otherwise reachable only by hunting through the app grid, past a
+# launcher one letter away from it that opened a different application.
+favorite-apps=['firefox-esr.desktop', 'org.gnome.Evolution.desktop', 'libreoffice-writer.desktop', 'solvionyx-files.desktop', 'solvionyx-store.desktop', 'solvionyx-ai.desktop', 'solvionyx-control-center.desktop', 'org.gnome.Terminal.desktop']
+
 # solvionyx-greeter IS in this list even though it is the LOGIN screen
 # extension, and that is not a mistake.
 #

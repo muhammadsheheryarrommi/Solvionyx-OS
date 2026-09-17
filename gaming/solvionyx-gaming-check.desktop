@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Gaming Readiness
+Comment=Check that this machine is ready to play games
+Exec=x-terminal-emulator -e solvionyx-gaming-check
+Icon=applications-games
+Terminal=false
+Categories=Game;
+Keywords=game;gaming;steam;proton;vulkan;gpu;driver;

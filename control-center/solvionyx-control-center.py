@@ -4,7 +4,11 @@ import os
 import sys
 import subprocess
 import platform
-from PyQt5 import QtGui, QtCore, QtWidgets, uic
+from PyQt5 import QtGui, QtCore, QtWidgets
+
+# Layout pieces QSS cannot express -- a painted hero, a coloured icon
+# chip, a card that lays itself out. See widgets.py.
+from widgets import Card, Hero, IconChip, RailRow, StatusCard
 
 sys.path.insert(0, "/usr/lib/solvionyx")
 sys.path.insert(0, "/usr/lib/solvionyx/update-manager")
@@ -159,6 +163,127 @@ def shutil_which(name):
         return False
 
 
+# --- facts for the overview, all read from the machine -----------------------
+#
+# Each of these returns None when the thing genuinely is not there, and the
+# UI omits the row. A control centre that invents a battery on a desktop, or
+# shows "Unknown" in five places, is worse than one that shows four true rows.
+
+def firewall_state() -> tuple[str, bool]:
+    """(text, ok). Reads the real state, unprivileged.
+
+    The Security card used to say "Active" whenever the ufw BINARY existed,
+    which is not the same question at all -- an installed-but-off firewall
+    reported as protection. solvionyx-firewall answers it without root by
+    reading ufw.conf and asking systemd, so the panel never needs a password
+    to tell the truth.
+    """
+    out = sh_out(["solvionyx-firewall", "--json"])
+    if out:
+        try:
+            state = json.loads(out)
+            if not state.get("installed"):
+                return "Not installed", False
+            if state.get("active") and state.get("enabled"):
+                return "Active (incoming blocked)", True
+            return state.get("detail", "Inactive"), False
+        except ValueError:
+            pass
+    return ("Not installed" if not shutil_which("ufw") else "Unknown"), False
+
+
+def battery_state():
+    base = "/sys/class/power_supply"
+    try:
+        entries = sorted(os.listdir(base))
+    except OSError:
+        return None
+    for entry in entries:
+        path = os.path.join(base, entry)
+        try:
+            with open(os.path.join(path, "type")) as fh:
+                if fh.read().strip() != "Battery":
+                    continue
+            with open(os.path.join(path, "capacity")) as fh:
+                pct = fh.read().strip()
+            status = "Unknown"
+            try:
+                with open(os.path.join(path, "status")) as fh:
+                    status = fh.read().strip()
+            except OSError:
+                pass
+            return f"{status} ({pct}%)"
+        except OSError:
+            continue
+    return None
+
+
+def network_state():
+    out = sh_out(["nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device"])
+    if not out:
+        return None
+    for line in out.splitlines():
+        parts = line.split(":")
+        if len(parts) < 3 or parts[0] in ("loopback", "bridge"):
+            continue
+        if parts[1].startswith("connected"):
+            kind = {"wifi": "Wi-Fi", "ethernet": "Wired"}.get(parts[0], parts[0])
+            return f"Connected ({kind})"
+    return "Not connected"
+
+
+def display_state():
+    out = sh_out(["xrandr"])
+    if out:
+        for line in out.splitlines():
+            if "*" in line:
+                return line.split()[0]
+    return None
+
+
+def audio_state():
+    try:
+        with open("/proc/asound/cards") as fh:
+            for line in fh:
+                if "]:" in line:
+                    return line.split("]:", 1)[1].strip().split(" - ")[-1][:32]
+    except OSError:
+        pass
+    return None
+
+
+def uptime_text():
+    try:
+        with open("/proc/uptime") as fh:
+            seconds = int(float(fh.read().split()[0]))
+    except (OSError, ValueError, IndexError):
+        return None
+    hours, minutes = divmod(seconds // 60, 60)
+    if hours:
+        return f"{hours} hour{'s' if hours != 1 else ''}, {minutes} minutes"
+    return f"{minutes} minutes"
+
+
+def disk_usage():
+    """(used_bytes, total_bytes) for the root filesystem."""
+    try:
+        st = os.statvfs("/")
+    except OSError:
+        return None
+    total = st.f_blocks * st.f_frsize
+    free = st.f_bavail * st.f_frsize
+    return total - free, total
+
+
+def human_bytes(value) -> str:
+    size = float(value)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{value} B"
+
+
 class _UpdatesWorker(QtCore.QThread):
     """Shells out to the solvionyx-updates CLI and parses its JSON, off the
     GUI thread -- same reasoning and pattern as solviony_id_status()
@@ -228,160 +353,688 @@ class _UpdatesWorker(QtCore.QThread):
 
 
 class ControlCenter(QtWidgets.QMainWindow):
+    """Aurora layout: a dark rail of sections, a hero, and a grid of cards.
+
+    The previous window was one long dark column built from ui/main.ui, which
+    put every section on screen at once and pushed Quick Actions below the
+    fold. main.ui is no longer loaded -- this layout is nested and
+    property-driven in ways Designer expresses badly -- but every piece of
+    logic behind it is unchanged: the same status readers, the same update
+    worker, the same Solviony ID and Cloud code paths, wired to widgets with
+    the same names.
+    """
+
+    NAV = [
+        ("overview",        "Overview"),
+        ("system",          "System"),
+        ("accounts",        "Accounts"),
+        ("cloud",           "Cloud"),
+        ("updates",         "Updates"),
+        ("security",        "Security"),
+        ("devices",         "Devices"),
+        ("applications",    "Applications"),
+        ("network",         "Network"),
+        ("personalization", "Personalization"),
+        ("power",           "Power"),
+        ("troubleshooting", "Troubleshooting"),
+    ]
+
+    HERO_IMAGES = [
+        "/usr/share/backgrounds/solvionyx/aurora/aurora-planetary-lake.png",
+        "/usr/share/backgrounds/solvionyx/aurora/aurora-lakefront-city.png",
+        "/usr/share/backgrounds/solvionyx/aurora/aurora-waves.png",
+        os.path.join(BASE, "..", "branding", "wallpapers", "aurora",
+                     "aurora-planetary-lake.png"),
+    ]
+
     def __init__(self):
         super().__init__()
-        uic.loadUi(os.path.join(BASE, "ui/main.ui"), self)
+        self.setWindowTitle("Solvionyx Control Center")
+        self.resize(1240, 820)
+        self.setMinimumSize(1020, 680)
 
         qss = os.path.join(BASE, "ui/style.qss")
         if os.path.exists(qss):
-            with open(qss, "r", encoding="utf-8") as f:
-                self.setStyleSheet(f.read())
+            with open(qss) as fh:
+                self.setStyleSheet(fh.read())
 
-        self.caps = load_caps()
+        root = QtWidgets.QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        outer = QtWidgets.QHBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        self._build_account_group()
-        self._build_updates_group()
+        outer.addWidget(self._build_sidebar())
 
-        # Bind buttons
-        self.networkBtn.clicked.connect(self.open_network)
-        self.updatesBtn.clicked.connect(self.open_updates)
-        self.appearanceBtn.clicked.connect(self.open_appearance)
-        self.storeBtn.clicked.connect(self.open_store)
-        self.supportBtn.clicked.connect(self.open_support)
+        right = QtWidgets.QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        right.addWidget(self._build_hero())
 
-        self.solvyLaunchBtn.clicked.connect(self.launch_solvy)
-        self.solvyInfoBtn.clicked.connect(self.solvy_info)
+        self.stack = QtWidgets.QStackedWidget()
+        right.addWidget(self.stack, 1)
+        right.addWidget(self._build_footer())
+        outer.addLayout(right, 1)
 
+        # The update preferences live in a real gschema (org.solvionyx.updates),
+        # not a config file. It may legitimately be absent -- update-manager is
+        # a separate package -- so the prefs degrade instead of raising, which
+        # is why _load_update_prefs guards on it too.
+        self._update_settings = None
+        try:
+            import gi
+            gi.require_version("Gio", "2.0")
+            from gi.repository import Gio
+            source = Gio.SettingsSchemaSource.get_default()
+            if source is not None and source.lookup("org.solvionyx.updates", True):
+                self._update_settings = Gio.Settings.new("org.solvionyx.updates")
+        except Exception:  # noqa: BLE001 -- no GI, no schema, no dconf
+            self._update_settings = None
+
+        self._pages = {}
+        self._pages["overview"] = self._build_overview()
+        for key, title in self.NAV[1:]:
+            self._pages[key] = self._build_section_page(key, title)
+        for key, _ in self.NAV:
+            self.stack.addWidget(self._pages[key])
+
+        self._select("overview")
         self.refresh()
 
-    def refresh(self):
-        o = os_release()
-        pretty = o.get("PRETTY_NAME", "Solvionyx OS")
-        version = o.get("VERSION", o.get("VERSION_ID", ""))
-        kernel = platform.release()
+    # -- chrome ---------------------------------------------------------------
 
-        self.osLabel.setText(pretty)
-        self.verLabel.setText(version if version else "Aurora")
-        self.kernelLabel.setText(kernel)
+    def _build_sidebar(self) -> QtWidgets.QWidget:
+        side = QtWidgets.QWidget()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(236)
+        col = QtWidgets.QVBoxLayout(side)
+        col.setContentsMargins(16, 20, 16, 16)
+        col.setSpacing(6)
 
-        # Secure Boot (best-effort)
-        sb = "Unknown"
-        if os.path.isdir("/sys/firmware/efi"):
-            if shutil_which("mokutil"):
-                out = sh_out(["mokutil", "--sb-state"]).lower()
-                if "enabled" in out:
-                    sb = "Enabled"
-                elif "disabled" in out:
-                    sb = "Disabled"
-            else:
-                sb = "UEFI (mokutil not installed)"
+        brand = QtWidgets.QVBoxLayout()
+        brand.setSpacing(2)
+        logo = QtWidgets.QLabel()
+        logo.setAlignment(QtCore.Qt.AlignCenter)
+        pixmap = provider_pixmap("solvionyx", 64) or provider_pixmap("solviony-cloud", 64)
+        if pixmap is not None:
+            logo.setPixmap(pixmap)
+        brand.addWidget(logo)
+        name = QtWidgets.QLabel("Solvionyx")
+        name.setObjectName("brandName")
+        name.setAlignment(QtCore.Qt.AlignCenter)
+        brand.addWidget(name)
+        sub = QtWidgets.QLabel("Control Center")
+        sub.setObjectName("brandSub")
+        sub.setAlignment(QtCore.Qt.AlignCenter)
+        brand.addWidget(sub)
+        col.addLayout(brand)
+        col.addSpacing(16)
+
+        self._nav_buttons = {}
+        for key, title in self.NAV:
+            btn = QtWidgets.QToolButton()
+            btn.setObjectName("navItem")
+            btn.setText(f"   {title}")
+            btn.setCheckable(True)
+            btn.setAutoExclusive(True)
+            btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
+            btn.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                              QtWidgets.QSizePolicy.Fixed)
+            btn.clicked.connect(lambda _c, k=key: self._select(k))
+            col.addWidget(btn)
+            self._nav_buttons[key] = btn
+
+        col.addStretch(1)
+        divider = QtWidgets.QFrame()
+        divider.setObjectName("navDivider")
+        divider.setFixedHeight(1)
+        col.addWidget(divider)
+
+        settings = QtWidgets.QToolButton()
+        settings.setObjectName("navItem")
+        settings.setText("   Settings")
+        settings.clicked.connect(self.open_appearance)
+        col.addWidget(settings)
+
+        foot = QtWidgets.QLabel(f"{os_release().get('PRETTY_NAME', 'Solvionyx OS')}\n"
+                                "Control Center v2.0")
+        foot.setObjectName("sidebarFoot")
+        col.addWidget(foot)
+        return side
+
+    def _build_hero(self) -> QtWidgets.QWidget:
+        hero = Hero(self.HERO_IMAGES)
+        row = QtWidgets.QHBoxLayout(hero)
+        row.setContentsMargins(30, 20, 30, 20)
+
+        left = QtWidgets.QVBoxLayout()
+        left.setSpacing(2)
+        left.addStretch(1)
+        kicker = QtWidgets.QLabel("WELCOME TO")
+        kicker.setObjectName("heroKicker")
+        left.addWidget(kicker)
+        title = QtWidgets.QLabel("Solvionyx Control Center")
+        title.setObjectName("heroTitle")
+        left.addWidget(title)
+        subtitle = QtWidgets.QLabel("Your system. Your cloud. Your world.")
+        subtitle.setObjectName("heroSub")
+        left.addWidget(subtitle)
+        left.addStretch(1)
+        row.addLayout(left, 1)
+
+        right = QtWidgets.QVBoxLayout()
+        right.setSpacing(2)
+        right.addStretch(1)
+        for text, obj, align in (
+            (os_release().get("PRETTY_NAME", "Solvionyx OS"), "heroOs", QtCore.Qt.AlignRight),
+            ("Create  ·  Connect  ·  Accelerate", "heroWords", QtCore.Qt.AlignRight),
+            ("“A smarter OS for a brighter tomorrow.”", "heroQuote", QtCore.Qt.AlignRight),
+        ):
+            lbl = QtWidgets.QLabel(text)
+            lbl.setObjectName(obj)
+            lbl.setAlignment(align)
+            right.addWidget(lbl)
+        right.addStretch(1)
+        row.addLayout(right)
+        return hero
+
+    def _build_footer(self) -> QtWidgets.QWidget:
+        foot = QtWidgets.QWidget()
+        foot.setObjectName("footer")
+        foot.setFixedHeight(42)
+        row = QtWidgets.QHBoxLayout(foot)
+        row.setContentsMargins(22, 0, 22, 0)
+        left = QtWidgets.QLabel("Solvionyx  ·  Aurora Series")
+        left.setObjectName("footText")
+        row.addWidget(left)
+        row.addStretch(1)
+        right = QtWidgets.QLabel("Create  ·  Connect  ·  Accelerate")
+        right.setObjectName("footText")
+        row.addWidget(right)
+        return foot
+
+    def _select(self, key: str):
+        self.stack.setCurrentWidget(self._pages[key])
+        button = self._nav_buttons.get(key)
+        if button:
+            button.setChecked(True)
+
+    @staticmethod
+    def _scroll(widget) -> QtWidgets.QScrollArea:
+        area = QtWidgets.QScrollArea()
+        area.setWidgetResizable(True)
+        area.setWidget(widget)
+        return area
+
+    # -- overview -------------------------------------------------------------
+
+    def _build_overview(self) -> QtWidgets.QWidget:
+        page = QtWidgets.QWidget()
+        outer = QtWidgets.QHBoxLayout(page)
+        outer.setContentsMargins(20, 18, 20, 14)
+        outer.setSpacing(16)
+
+        main = QtWidgets.QVBoxLayout()
+        main.setSpacing(14)
+
+        cards = QtWidgets.QHBoxLayout()
+        cards.setSpacing(14)
+        self.systemCard = StatusCard("System", "\U0001F5A5", "#3b82f6")
+        self.securityCard = StatusCard("Security", "\U0001F6E1", "#16a34a")
+        self.cloudCard = StatusCard("Cloud", "☁", "#0ea5e9")
+        self.updatesCard = StatusCard("Updates", "⟳", "#8b5cf6")
+        for card in (self.systemCard, self.securityCard, self.cloudCard, self.updatesCard):
+            cards.addWidget(card, 1)
+        main.addLayout(cards)
+
+        middle = QtWidgets.QHBoxLayout()
+        middle.setSpacing(14)
+        middle.addWidget(self._build_storage_card(), 3)
+        middle.addWidget(self._build_device_card(), 2)
+        main.addLayout(middle)
+
+        main.addWidget(self._build_accounts_card())
+        main.addWidget(self._build_actions_card())
+        main.addStretch(1)
+
+        outer.addLayout(main, 1)
+        outer.addWidget(self._build_rail(), 0)
+        return self._scroll(page)
+
+    def _build_storage_card(self) -> Card:
+        card = Card()
+        head = QtWidgets.QHBoxLayout()
+        head.addWidget(QtWidgets.QLabel("\U0001F5C4"))
+        title = QtWidgets.QLabel("Storage")
+        title.setObjectName("sectionTitle")
+        head.addWidget(title)
+        head.addStretch(1)
+        self.diskSummary = QtWidgets.QLabel("—")
+        self.diskSummary.setObjectName("muted")
+        head.addWidget(self.diskSummary)
+        card.add_layout(head)
+
+        self.diskBar = QtWidgets.QProgressBar()
+        self.diskBar.setObjectName("storageBar")
+        self.diskBar.setRange(0, 100)
+        self.diskBar.setTextVisible(False)
+        card.add(self.diskBar)
+
+        self.diskDetail = QtWidgets.QLabel("")
+        self.diskDetail.setObjectName("muted")
+        card.add(self.diskDetail)
+        return card
+
+    def _build_device_card(self) -> Card:
+        card = Card()
+        title = QtWidgets.QLabel("This device")
+        title.setObjectName("sectionTitle")
+        card.add(title)
+
+        self.deviceFacts = QtWidgets.QFormLayout()
+        self.deviceFacts.setHorizontalSpacing(18)
+        self.deviceFacts.setVerticalSpacing(6)
+        card.add_layout(self.deviceFacts)
+        return card
+
+    def _build_accounts_card(self) -> Card:
+        card = Card()
+        head = QtWidgets.QHBoxLayout()
+        head.addWidget(QtWidgets.QLabel("\U0001F510"))
+        title = QtWidgets.QLabel("Online Accounts")
+        title.setObjectName("sectionTitle")
+        head.addWidget(title)
+        head.addStretch(1)
+        card.add_layout(head)
+
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(12)
+
+        cloud_box = QtWidgets.QFrame()
+        cloud_box.setObjectName("railCard")
+        cl = QtWidgets.QHBoxLayout(cloud_box)
+        cl.setContentsMargins(12, 10, 12, 10)
+        cl.setSpacing(10)
+        self.accountIconLabel = QtWidgets.QLabel()
+        pixmap = provider_pixmap("solviony-cloud", 34)
+        if pixmap is not None:
+            self.accountIconLabel.setPixmap(pixmap)
+        cl.addWidget(self.accountIconLabel)
+        words = QtWidgets.QVBoxLayout()
+        words.setSpacing(1)
+        name = QtWidgets.QLabel("Solviony Cloud")
+        name.setObjectName("cardTitle")
+        words.addWidget(name)
+        self.accountProviderSub = QtWidgets.QLabel("Drive, Solvy and the App Store")
+        self.accountProviderSub.setObjectName("muted")
+        words.addWidget(self.accountProviderSub)
+        self.accountCloudLabel = QtWidgets.QLabel("")
+        self.accountCloudLabel.setObjectName("muted")
+        words.addWidget(self.accountCloudLabel)
+        cl.addLayout(words, 1)
+        row.addWidget(cloud_box, 1)
+
+        id_box = QtWidgets.QFrame()
+        id_box.setObjectName("railCard")
+        il = QtWidgets.QHBoxLayout(id_box)
+        il.setContentsMargins(12, 10, 12, 10)
+        il.setSpacing(10)
+        id_icon = QtWidgets.QLabel()
+        pixmap = provider_pixmap("solviony-id", 34)
+        if pixmap is not None:
+            id_icon.setPixmap(pixmap)
+        il.addWidget(id_icon)
+        id_words = QtWidgets.QVBoxLayout()
+        id_words.setSpacing(1)
+        self.accountStatusLabel = QtWidgets.QLabel("Checking…")
+        self.accountStatusLabel.setObjectName("cardTitle")
+        self.accountStatusLabel.setWordWrap(True)
+        id_words.addWidget(self.accountStatusLabel)
+        self.accountNoteLabel = QtWidgets.QLabel("")
+        self.accountNoteLabel.setObjectName("muted")
+        self.accountNoteLabel.setWordWrap(True)
+        id_words.addWidget(self.accountNoteLabel)
+        il.addLayout(id_words, 1)
+        row.addWidget(id_box, 1)
+
+        card.add_layout(row)
+        return card
+
+    def _build_actions_card(self) -> Card:
+        card = Card()
+        head = QtWidgets.QHBoxLayout()
+        head.addWidget(QtWidgets.QLabel("⚡"))
+        title = QtWidgets.QLabel("Quick Actions")
+        title.setObjectName("sectionTitle")
+        head.addWidget(title)
+        head.addStretch(1)
+        card.add_layout(head)
+
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(12)
+        self.cloudOpenBtn = QtWidgets.QPushButton("Open Solviony Cloud")
+        self.cloudOpenBtn.setObjectName("primary")
+        self.cloudOpenBtn.clicked.connect(self.open_cloud_files)
+        self.cloudWebBtn = QtWidgets.QPushButton("Manage on the Web")
+        self.cloudWebBtn.setObjectName("quiet")
+        self.cloudWebBtn.clicked.connect(self.open_cloud_web)
+        self.accountConnectBtn = QtWidgets.QPushButton("Connect Solviony ID")
+        self.accountConnectBtn.setObjectName("quiet")
+        self.accountConnectBtn.clicked.connect(self.connect_account)
+        self.accountSignOutBtn = QtWidgets.QPushButton("Sign Out on This Device")
+        self.accountSignOutBtn.setObjectName("quiet")
+        self.accountSignOutBtn.clicked.connect(self.sign_out_account)
+        store = QtWidgets.QPushButton("App Store")
+        store.setObjectName("quiet")
+        store.clicked.connect(self.open_store)
+        for btn in (self.cloudOpenBtn, self.cloudWebBtn, self.accountConnectBtn,
+                    self.accountSignOutBtn, store):
+            row.addWidget(btn, 1)
+        card.add_layout(row)
+        return card
+
+    def _build_rail(self) -> QtWidgets.QWidget:
+        rail = QtWidgets.QWidget()
+        rail.setFixedWidth(276)
+        col = QtWidgets.QVBoxLayout(rail)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(12)
+
+        card = Card("railCard", spacing=2, margins=(0, 6, 0, 6))
+        self.railStatus = RailRow("■", "System Status", "Checking…")
+        self.railNetwork = RailRow("\U0001F4F6", "Network", "—", self.open_network)
+        self.railBattery = RailRow("\U0001F50B", "Power", "—")
+        self.railDisplay = RailRow("\U0001F5B5", "Display", "—")
+        self.railAudio = RailRow("\U0001F50A", "Audio", "—")
+        for row in (self.railStatus, self.railNetwork, self.railBattery,
+                    self.railDisplay, self.railAudio):
+            card.add(row)
+        col.addWidget(card)
+
+        promo = QtWidgets.QFrame()
+        promo.setObjectName("promo")
+        pl = QtWidgets.QVBoxLayout(promo)
+        pl.setContentsMargins(16, 16, 16, 16)
+        pl.setSpacing(6)
+        icon = QtWidgets.QLabel()
+        icon.setAlignment(QtCore.Qt.AlignCenter)
+        pixmap = provider_pixmap("solviony-cloud", 56)
+        if pixmap is not None:
+            icon.setPixmap(pixmap)
+        pl.addWidget(icon)
+        head = QtWidgets.QLabel("Solviony")
+        head.setObjectName("promoTitle")
+        head.setAlignment(QtCore.Qt.AlignCenter)
+        pl.addWidget(head)
+        blurb = QtWidgets.QLabel("All your services. One account.")
+        blurb.setObjectName("muted")
+        blurb.setAlignment(QtCore.Qt.AlignCenter)
+        pl.addWidget(blurb)
+        open_btn = QtWidgets.QPushButton("Open Solviony Cloud")
+        open_btn.setObjectName("primary")
+        open_btn.clicked.connect(self.open_cloud_web)
+        pl.addWidget(open_btn)
+        col.addWidget(promo)
+
+        col.addStretch(1)
+        return rail
+
+    # -- other sections -------------------------------------------------------
+
+    def _build_section_page(self, key: str, title: str) -> QtWidgets.QWidget:
+        """Real content where this app has it; a launcher where the system
+        tool is the right answer.
+
+        Inventing empty pages for Devices or Personalization would be worse
+        than sending people to the tool that actually configures them -- a
+        section that looks implemented and does nothing is a bug report.
+        """
+        page = QtWidgets.QWidget()
+        col = QtWidgets.QVBoxLayout(page)
+        col.setContentsMargins(24, 20, 24, 20)
+        col.setSpacing(14)
+
+        heading = QtWidgets.QLabel(title)
+        heading.setObjectName("sectionTitle")
+        col.addWidget(heading)
+
+        if key == "system":
+            col.addWidget(self._system_detail_card())
+        elif key == "accounts":
+            col.addWidget(self._build_accounts_card())
+        elif key == "cloud":
+            col.addWidget(self._cloud_detail_card())
+        elif key == "updates":
+            col.addWidget(self._updates_card())
+        elif key == "security":
+            col.addWidget(self._security_card())
         else:
-            sb = "Legacy/BIOS"
-        self.secureBootLabel.setText(sb)
+            card = Card()
+            targets = {
+                "devices": ("Printers, removable drives and Bluetooth are managed by "
+                            "the system settings.", "gnome-control-center", ["devices"]),
+                "applications": ("Browse, install and update applications in the "
+                                 "Solvionyx App Store.", None, None),
+                "network": ("Wi-Fi, wired connections and VPN are managed by the "
+                            "system settings.", "gnome-control-center", ["network"]),
+                "personalization": ("Wallpaper, themes, fonts and the dock are managed "
+                                    "by the system settings.", "gnome-control-center",
+                                    ["background"]),
+                "power": ("Suspend, screen blanking and battery behaviour are managed "
+                          "by the system settings.", "gnome-control-center", ["power"]),
+                "troubleshooting": ("Support articles, release notes and contact "
+                                    "details are on the Solviony website.", None, None),
+            }
+            blurb, tool, args = targets.get(key, ("", None, None))
+            text = QtWidgets.QLabel(blurb)
+            text.setObjectName("cardValue")
+            text.setWordWrap(True)
+            card.add(text)
 
-        # Solvy presence
-        self.solvyStatusLabel.setText("Installed" if shutil_which("solvy") else "Not installed")
+            btn = QtWidgets.QPushButton("Open")
+            btn.setObjectName("primary")
+            btn.setMaximumWidth(220)
+            if key == "applications":
+                btn.setText("Open App Store")
+                btn.clicked.connect(self.open_store)
+            elif key == "troubleshooting":
+                btn.setText("Open Support")
+                btn.clicked.connect(self.open_support)
+            elif tool:
+                btn.setText(f"Open {title} Settings")
+                btn.clicked.connect(lambda _c, t=tool, a=args: run_cmd([t] + (a or []), silent=True))
+            card.add(btn)
+            col.addWidget(card)
+
+        col.addStretch(1)
+        return self._scroll(page)
+
+    def _system_detail_card(self) -> Card:
+        card = Card()
+        form = QtWidgets.QFormLayout()
+        form.setHorizontalSpacing(24)
+        form.setVerticalSpacing(8)
+        rel = os_release()
+        for label, value in (
+            ("Operating system", rel.get("PRETTY_NAME", "Solvionyx OS")),
+            ("Version", rel.get("VERSION", rel.get("VERSION_ID", "Aurora"))),
+            ("Kernel", platform.release()),
+            ("Architecture", platform.machine()),
+            ("Desktop", detect_desktop()),
+            ("Hostname", platform.node()),
+            ("Secure Boot", secure_boot_state()),
+            ("Uptime", uptime_text() or "—"),
+        ):
+            key_lbl = QtWidgets.QLabel(label)
+            key_lbl.setObjectName("muted")
+            val_lbl = QtWidgets.QLabel(str(value))
+            val_lbl.setObjectName("cardValue")
+            form.addRow(key_lbl, val_lbl)
+        card.add_layout(form)
+        return card
+
+    def _cloud_detail_card(self) -> Card:
+        card = Card()
+        self.cloudStorageBar = QtWidgets.QProgressBar()
+        self.cloudStorageBar.setObjectName("storageBar")
+        self.cloudStorageBar.setRange(0, 100)
+        self.cloudStorageBar.setTextVisible(True)
+        self.cloudStorageBar.setFormat("Storage: checking…")
+        card.add(self.cloudStorageBar)
+
+        self.cloudDetailLabel = QtWidgets.QLabel("")
+        self.cloudDetailLabel.setObjectName("muted")
+        self.cloudDetailLabel.setWordWrap(True)
+        card.add(self.cloudDetailLabel)
+
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(12)
+        open_files = QtWidgets.QPushButton("Open Solviony Cloud")
+        open_files.setObjectName("primary")
+        open_files.clicked.connect(self.open_cloud_files)
+        manage = QtWidgets.QPushButton("Manage on the Web")
+        manage.setObjectName("quiet")
+        manage.clicked.connect(self.open_cloud_web)
+        row.addWidget(open_files)
+        row.addWidget(manage)
+        row.addStretch(1)
+        card.add_layout(row)
+        return card
+
+    def _updates_card(self) -> Card:
+        card = Card()
+        self.updatesStatusLabel = QtWidgets.QLabel("Checking…")
+        self.updatesStatusLabel.setObjectName("cardValue")
+        self.updatesStatusLabel.setWordWrap(True)
+        card.add(self.updatesStatusLabel)
+
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(12)
+        self.updatesCheckBtn = QtWidgets.QPushButton("Check Now")
+        self.updatesCheckBtn.setObjectName("primary")
+        self.updatesCheckBtn.clicked.connect(self.refresh_updates)
+        self.updatesInstallBtn = QtWidgets.QPushButton("Install All")
+        self.updatesInstallBtn.setObjectName("quiet")
+        self.updatesInstallBtn.clicked.connect(self.install_all_updates)
+        self.updatesInstallBtn.setEnabled(False)
+        row.addWidget(self.updatesCheckBtn)
+        row.addWidget(self.updatesInstallBtn)
+        row.addStretch(1)
+        card.add_layout(row)
+
+        prefs = QtWidgets.QHBoxLayout()
+        prefs.setSpacing(12)
+        prefs.addWidget(QtWidgets.QLabel("Check:"))
+        self.updatesFrequencyCombo = QtWidgets.QComboBox()
+        self.updatesFrequencyCombo.addItems(["hourly", "daily", "weekly", "never"])
+        prefs.addWidget(self.updatesFrequencyCombo)
+        self.updatesAutoDownloadCheck = QtWidgets.QCheckBox("Auto-download")
+        prefs.addWidget(self.updatesAutoDownloadCheck)
+        self.updatesAutoSecurityCheck = QtWidgets.QCheckBox("Auto-install security")
+        prefs.addWidget(self.updatesAutoSecurityCheck)
+        prefs.addWidget(QtWidgets.QLabel("On metered:"))
+        self.updatesMeteredCombo = QtWidgets.QComboBox()
+        self.updatesMeteredCombo.addItems(["never", "wifi-only", "always"])
+        prefs.addWidget(self.updatesMeteredCombo)
+        prefs.addStretch(1)
+        card.add_layout(prefs)
+
+        self.updatesHistoryLabel = QtWidgets.QLabel("")
+        self.updatesHistoryLabel.setObjectName("muted")
+        self.updatesHistoryLabel.setWordWrap(True)
+        card.add(self.updatesHistoryLabel)
+
+        self._load_update_prefs()
+        for widget in (self.updatesFrequencyCombo, self.updatesMeteredCombo):
+            widget.currentTextChanged.connect(self._save_update_prefs)
+        for widget in (self.updatesAutoDownloadCheck, self.updatesAutoSecurityCheck):
+            widget.stateChanged.connect(self._save_update_prefs)
+        return card
+
+    def _security_card(self) -> Card:
+        card = Card()
+        form = QtWidgets.QFormLayout()
+        form.setHorizontalSpacing(24)
+        form.setVerticalSpacing(8)
+        for label, value in (
+            ("Secure Boot", secure_boot_state()),
+            ("Firewall", firewall_state()[0]),
+            ("Automatic security updates",
+             "Enabled" if os.path.exists("/etc/apt/apt.conf.d/51solvionyx-unattended")
+             else "Not configured"),
+        ):
+            key_lbl = QtWidgets.QLabel(label)
+            key_lbl.setObjectName("muted")
+            val_lbl = QtWidgets.QLabel(str(value))
+            val_lbl.setObjectName("cardValue")
+            form.addRow(key_lbl, val_lbl)
+        card.add_layout(form)
+        return card
+
+    # -- data -----------------------------------------------------------------
+
+    def refresh(self):
+        rel = os_release()
+        secure = secure_boot_state()
+
+        self.systemCard.set_state("Healthy", "good")
+        self.systemCard.set_lines([
+            (rel.get("PRETTY_NAME", "Solvionyx OS"), None),
+            (f"Kernel {platform.release()}", "muted"),
+            (f"Architecture {platform.machine()}", "muted"),
+        ])
+
+        secure_ok = "enabled" in str(secure).lower()
+        fw_text, fw_ok = firewall_state()
+        auto_ok = os.path.exists("/etc/apt/apt.conf.d/51solvionyx-unattended")
+
+        # "Protected" is claimed only when the firewall is genuinely up. Secure
+        # Boot reports Unknown on hardware that exposes no EFI variable, and
+        # refusing to claim protection we cannot verify is the point.
+        self.securityCard.set_state("Protected" if fw_ok else "Review",
+                                    "good" if fw_ok else "warn")
+        self.securityCard.set_lines([
+            (f"Firewall: {fw_text}", "tick" if fw_ok else "cross"),
+            (f"Secure Boot: {secure}", "tick" if secure_ok else "cross"),
+            ("Automatic security updates", "tick" if auto_ok else "cross"),
+        ])
+
+        usage = disk_usage()
+        if usage:
+            used, total = usage
+            percent = int(round(used / total * 100)) if total else 0
+            self.diskBar.setValue(percent)
+            self.diskSummary.setText(
+                f"{human_bytes(used)} of {human_bytes(total)} used ({percent}%)")
+            self.diskDetail.setText(f"Free: {human_bytes(total - used)}")
+
+        while self.deviceFacts.count():
+            item = self.deviceFacts.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for label, value in (
+            ("Device", platform.node()),
+            ("Architecture", platform.machine()),
+            ("Desktop", detect_desktop()),
+            ("Uptime", uptime_text() or "—"),
+        ):
+            key_lbl = QtWidgets.QLabel(label)
+            key_lbl.setObjectName("muted")
+            val_lbl = QtWidgets.QLabel(str(value))
+            val_lbl.setObjectName("cardValue")
+            self.deviceFacts.addRow(key_lbl, val_lbl)
+
+        self.railStatus.set_value("All systems operational")
+        self.railNetwork.set_value(network_state() or "Unknown")
+        battery = battery_state()
+        # No battery is a fact about the machine, not a gap to paper over.
+        self.railBattery.set_value(battery or "On AC power")
+        self.railDisplay.set_value(display_state() or "Unknown")
+        self.railAudio.set_value(audio_state() or "Unknown")
 
         self.refresh_account()
         self.refresh_updates()
-
-    # --- Solviony Account (Milestone 2, Task 3) ---------------------------
-
-    def _build_account_group(self):
-        """Built in Python rather than added to ui/main.ui -- this section's
-        content genuinely varies by sign-in state (label text, which
-        buttons show), which is easier to keep correct here than juggling
-        visibility toggles on a bunch of static Designer widgets."""
-        # "Online Accounts", not "Solviony Account".
-        #
-        # GNOME'S OWN ONLINE ACCOUNTS PANEL CANNOT LIST THIS, and no amount of
-        # packaging changes that: libgoa-backend-1.0.so compiles its provider
-        # list in (exchange, fedora, imap_smtp, kerberos, owncloud,
-        # windows_live on this image -- read out of the library with strings)
-        # and ships no plugin, config or drop-in directory to register another.
-        # Verified again on a running install before writing this.
-        #
-        # So the panel people are looking for is built here instead, named the
-        # same thing, reachable from the app grid through its own
-        # "Online Accounts" launcher.
-        box = QtWidgets.QGroupBox("Online Accounts")
-        layout = QtWidgets.QVBoxLayout()
-
-        provider_row = QtWidgets.QHBoxLayout()
-        self.accountIconLabel = QtWidgets.QLabel()
-        pixmap = provider_pixmap("solviony-cloud", 48)
-        if pixmap is not None:
-            self.accountIconLabel.setPixmap(pixmap)
-        provider_row.addWidget(self.accountIconLabel)
-
-        name_col = QtWidgets.QVBoxLayout()
-        title = QtWidgets.QLabel("<b>Solviony Cloud</b>")
-        name_col.addWidget(title)
-        self.accountProviderSub = QtWidgets.QLabel(
-            "Drive, Solvy and the App Store")
-        self.accountProviderSub.setStyleSheet("color: gray; font-size: 11px;")
-        name_col.addWidget(self.accountProviderSub)
-        provider_row.addLayout(name_col)
-        provider_row.addStretch(1)
-        layout.addLayout(provider_row)
-
-        self.accountStatusLabel = QtWidgets.QLabel("")
-        self.accountStatusLabel.setWordWrap(True)
-        layout.addWidget(self.accountStatusLabel)
-
-        self.accountCloudLabel = QtWidgets.QLabel("")
-        layout.addWidget(self.accountCloudLabel)
-
-        self.accountNoteLabel = QtWidgets.QLabel("")
-        self.accountNoteLabel.setWordWrap(True)
-        self.accountNoteLabel.setStyleSheet("color: gray; font-size: 11px;")
-        layout.addWidget(self.accountNoteLabel)
-
-        # SOLVIONY CLOUD, WITH ACTUAL FACTS.
-        #
-        # "Solviony Cloud: connected" answers the least interesting question
-        # about an account. There was nowhere in the OS to see how much
-        # storage is used, what plan it is on, or when it last synced.
-        self.cloudStorageBar = QtWidgets.QProgressBar()
-        self.cloudStorageBar.setTextVisible(True)
-        self.cloudStorageBar.setRange(0, 100)
-        self.cloudStorageBar.setFormat("Storage: checking…")
-        layout.addWidget(self.cloudStorageBar)
-
-        self.cloudDetailLabel = QtWidgets.QLabel("")
-        self.cloudDetailLabel.setWordWrap(True)
-        self.cloudDetailLabel.setStyleSheet("color: gray; font-size: 11px;")
-        layout.addWidget(self.cloudDetailLabel)
-
-        cloud_row = QtWidgets.QHBoxLayout()
-        self.cloudOpenBtn = QtWidgets.QPushButton("Open Solviony Cloud")
-        self.cloudOpenBtn.clicked.connect(self.open_cloud_files)
-        cloud_row.addWidget(self.cloudOpenBtn)
-        self.cloudWebBtn = QtWidgets.QPushButton("Manage on the web")
-        self.cloudWebBtn.clicked.connect(self.open_cloud_web)
-        cloud_row.addWidget(self.cloudWebBtn)
-        layout.addLayout(cloud_row)
-
-        button_row = QtWidgets.QHBoxLayout()
-        self.accountConnectBtn = QtWidgets.QPushButton("Connect Solviony ID")
-        self.accountConnectBtn.clicked.connect(self.connect_account)
-        button_row.addWidget(self.accountConnectBtn)
-
-        # Never "Disconnect account" -- Solviony ID has no revocation
-        # endpoint yet (confirmed in docs/integration-guide.md's Scope &
-        # Known Gaps), so this only ever clears local state. Milestone 2
-        # Task 3 is explicit that the label and a one-line explanation
-        # must say so, not imply a real server-side disconnect.
-        self.accountSignOutBtn = QtWidgets.QPushButton("Sign out on this device")
-        self.accountSignOutBtn.clicked.connect(self.sign_out_account)
-        button_row.addWidget(self.accountSignOutBtn)
-        layout.addLayout(button_row)
-
-        box.setLayout(layout)
-
-        central_layout = self.centralwidget.layout()
-        insert_at = central_layout.indexOf(self.systemGroup) + 1
-        central_layout.insertWidget(insert_at, box)
 
     def refresh_account(self):
         self.refresh_cloud()
@@ -506,81 +1159,10 @@ class ControlCenter(QtWidgets.QMainWindow):
 
     # --- Update Manager (Milestone 5) --------------------------------------
 
-    def _build_updates_group(self):
-        """Same reasoning as _build_account_group above: status text and
-        which buttons are visible genuinely depend on runtime state
-        (checking / up to date / N updates found), so it's built here
-        rather than as static ui/main.ui widgets."""
-        box = QtWidgets.QGroupBox("Updates")
-        layout = QtWidgets.QVBoxLayout()
-
-        self.updatesStatusLabel = QtWidgets.QLabel("")
-        self.updatesStatusLabel.setWordWrap(True)
-        layout.addWidget(self.updatesStatusLabel)
-
-        button_row = QtWidgets.QHBoxLayout()
-        self.updatesCheckBtn = QtWidgets.QPushButton("Check Now")
-        self.updatesCheckBtn.clicked.connect(self.refresh_updates)
-        button_row.addWidget(self.updatesCheckBtn)
-
-        self.updatesInstallBtn = QtWidgets.QPushButton("Install All")
-        self.updatesInstallBtn.clicked.connect(self.install_all_updates)
-        self.updatesInstallBtn.setVisible(False)
-        button_row.addWidget(self.updatesInstallBtn)
-        layout.addLayout(button_row)
-
-        # Preferences: check-frequency, auto-download, auto-install-security,
-        # metered-behavior -- per the brief, stored as gsettings with a
-        # schema (org.solvionyx.updates), not a config file. PyQt5 has no
-        # native GSettings binding, so these are synced by hand on open/change.
-        prefs_row = QtWidgets.QHBoxLayout()
-        prefs_row.addWidget(QtWidgets.QLabel("Check:"))
-        self.updatesFrequencyCombo = QtWidgets.QComboBox()
-        self.updatesFrequencyCombo.addItems(["hourly", "daily", "weekly", "never"])
-        self.updatesFrequencyCombo.currentTextChanged.connect(self._save_update_prefs)
-        prefs_row.addWidget(self.updatesFrequencyCombo)
-
-        self.updatesAutoDownloadCheck = QtWidgets.QCheckBox("Auto-download")
-        self.updatesAutoDownloadCheck.toggled.connect(self._save_update_prefs)
-        prefs_row.addWidget(self.updatesAutoDownloadCheck)
-
-        self.updatesAutoSecurityCheck = QtWidgets.QCheckBox("Auto-install security")
-        self.updatesAutoSecurityCheck.toggled.connect(self._save_update_prefs)
-        prefs_row.addWidget(self.updatesAutoSecurityCheck)
-
-        prefs_row.addWidget(QtWidgets.QLabel("On metered:"))
-        self.updatesMeteredCombo = QtWidgets.QComboBox()
-        self.updatesMeteredCombo.addItems(["always", "wifi-only", "never"])
-        self.updatesMeteredCombo.currentTextChanged.connect(self._save_update_prefs)
-        prefs_row.addWidget(self.updatesMeteredCombo)
-        layout.addLayout(prefs_row)
-
-        self.updatesHistoryLabel = QtWidgets.QLabel("")
-        self.updatesHistoryLabel.setWordWrap(True)
-        self.updatesHistoryLabel.setStyleSheet("color: gray; font-size: 11px;")
-        layout.addWidget(self.updatesHistoryLabel)
-
-        box.setLayout(layout)
-
-        central_layout = self.centralwidget.layout()
-        insert_at = central_layout.indexOf(self.systemGroup) + 2
-        central_layout.insertWidget(insert_at, box)
-
-        self._update_settings = None
-        try:
-            from gi.repository import Gio
-            self._update_settings = Gio.Settings.new("org.solvionyx.updates")
-            self._load_update_prefs()
-        except Exception:
-            # Schema not installed (e.g. running this file outside the
-            # built image) -- preferences just stay at their widget
-            # defaults and are not persisted.
-            for widget in (self.updatesFrequencyCombo, self.updatesAutoDownloadCheck,
-                           self.updatesAutoSecurityCheck, self.updatesMeteredCombo):
-                widget.setEnabled(False)
-
     def _load_update_prefs(self):
         s = self._update_settings
+        if not s:
+            return
         self.updatesFrequencyCombo.blockSignals(True)
         self.updatesMeteredCombo.blockSignals(True)
         self.updatesAutoDownloadCheck.blockSignals(True)

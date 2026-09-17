@@ -181,8 +181,23 @@ class SolvionyxClockCard extends Card {
         this.body.add_child(this._date);
         this._tick();
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+            if (this._destroyed)
+                return GLib.SOURCE_REMOVE;
             this._tick();
             return GLib.SOURCE_CONTINUE;
+        });
+
+        // Clutter disposes children from C when their parent is destroyed, and
+        // a JS destroy() override is NOT called for them -- so the destroy()
+        // further down this class never runs for this actor and the timer
+        // above survives it, firing against disposed labels forever. The
+        // 'destroy' signal is emitted in both paths and is the only reliable
+        // hook. See the solvionyx-desktop extension for the failure this
+        // caused: 238 disposed-object errors and 714 clutter assertions in a
+        // single 13-minute session, growing by one leaked timer per cycle.
+        this.connect('destroy', () => {
+            this._destroyed = true;
+            if (this._timer) { GLib.source_remove(this._timer); this._timer = null; }
         });
     }
 
@@ -273,8 +288,14 @@ class SolvionyxPerformanceCard extends Card {
         this._prev = null;
         this._tick();
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
+            if (this._destroyed)
+                return GLib.SOURCE_REMOVE;
             this._tick();
             return GLib.SOURCE_CONTINUE;
+        });
+        this.connect('destroy', () => {
+            this._destroyed = true;
+            if (this._timer) { GLib.source_remove(this._timer); this._timer = null; }
         });
     }
 
@@ -403,8 +424,14 @@ class SolvionyxMediaCard extends Card {
 
         this._sync();
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
+            if (this._destroyed)
+                return GLib.SOURCE_REMOVE;
             this._sync();
             return GLib.SOURCE_CONTINUE;
+        });
+        this.connect('destroy', () => {
+            this._destroyed = true;
+            if (this._timer) { GLib.source_remove(this._timer); this._timer = null; }
         });
     }
 
@@ -805,8 +832,16 @@ class SolvionyxWeatherCard extends Card {
         // met.no asks for no more than hourly polling, and the data does not
         // change faster than that either.
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 1800, () => {
+            // _info is nulled on destroy; update() on it afterwards is the
+            // same use-after-destroy, just half an hour apart.
+            if (this._destroyed || !this._info)
+                return GLib.SOURCE_REMOVE;
             try { this._info.update(); } catch (e) {}
             return GLib.SOURCE_CONTINUE;
+        });
+        this.connect('destroy', () => {
+            this._destroyed = true;
+            if (this._timer) { GLib.source_remove(this._timer); this._timer = null; }
         });
     }
 
@@ -986,8 +1021,17 @@ class SolvionyxSystemCard extends Card {
 
         this._tick();
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
+            if (this._destroyed)
+                return GLib.SOURCE_REMOVE;
             this._tick();
             return GLib.SOURCE_CONTINUE;
+        });
+
+        // Same reason as every other timer here: Clutter disposes children
+        // from C and the destroy() override below never runs for them.
+        this.connect('destroy', () => {
+            this._destroyed = true;
+            if (this._timer) { GLib.source_remove(this._timer); this._timer = null; }
         });
     }
 

@@ -3,13 +3,13 @@
 # Date-based, with a build counter, because apt's only question about an
 # upgrade is "is the new version greater than the installed one" and a
 # date orders correctly forever without anyone maintaining a changelog
-# number. 2026.09.15.1 < 2026.09.15.2 < 2026.09.16.11, by dpkg's own
+# number. 2026.09.15.1 < 2026.09.15.2 < 2026.09.16.23, by dpkg's own
 # comparison rules (verified with `dpkg --compare-versions`).
 #
 # BUMP THE COUNTER FOR EVERY PUBLISH ON THE SAME DAY. Publishing twice with
 # the same version means the second one never reaches anybody: apt sees an
 # equal version and does nothing, with no error to notice.
-SOLVIONYX_VERSION="${SOLVIONYX_VERSION:-2026.09.16.11}"
+SOLVIONYX_VERSION="${SOLVIONYX_VERSION:-2026.09.16.23}"
 
 # TWO DIFFERENT THINGS, and conflating them cost a failed release run.
 #

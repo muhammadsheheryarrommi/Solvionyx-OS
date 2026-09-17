@@ -2088,3 +2088,445 @@ down — it simply does not demand the password again to come back.
 machine with no lock is readable by anyone who walks up to it: right for a
 single-user desktop or a VM on someone's own laptop, wrong for a shared or
 portable machine. Settings > Privacy > Screen Lock turns it back on per user.
+
+## Milestone 6: Gaming Edition became a package (2026-09-16)
+
+All of Milestone 6 lived inside `if [ "$GAMING" = "1" ]` in the ISO builder.
+That meant **an installed machine could never become a gaming machine** — the
+only route was reinstalling the OS, which is precisely the problem the
+packaging system exists to end, and gaming had been left behind by it.
+
+`solvionyx-gaming` is now a real package. `apt install solvionyx-gaming`
+converts any Solvionyx machine; the `GAMING=1` ISO pre-installs the same
+package. **One definition of Gaming Edition instead of two that drift.** It is
+deliberately not installed by default and nothing depends on it.
+
+What the scope asked for, and what was actually missing:
+
+| Scope | Before | Now |
+|---|---|---|
+| Steam, OBS Studio | present | unchanged |
+| Vulkan packages | `mesa-vulkan-drivers:i386` only | + `vulkan-tools`, va/vdpau drivers, `mesa-utils` |
+| Proton configuration | a README paragraph | + `protontricks` for per-game tweaks |
+| Graphics drivers | Mesa; NVIDIA documented | + detection that *names* the problem |
+| Gaming dependencies | hand-listed i386 | `steam-libs-i386` via steam-installer, verified |
+| Performance tweaks | one sysctl | + GameMode and MangoHud defaults |
+
+**`solvionyx-gaming-check` exists because everything can be individually
+present and the whole still not work.** It checks i386, the GPU vendor, the
+**renderer**, Vulkan, the sysctl, and the packages. The renderer check is the
+one that earns its keep: a Vulkan loader, an ICD and a GPU can all be correct
+while llvmpipe quietly software-renders everything — it reports itself as a
+perfectly valid device and is thirty times too slow to play anything. That is
+exactly the state of the test VM.
+
+`/etc/gamemode.ini` is **seeded from postinst, not packaged**. Debian's
+`gamemode` may or may not ship that path and `apt-file` was not available to
+prove it either way; a dpkg file conflict would fail the install outright,
+while seeding-if-absent cannot conflict and cannot overwrite an
+administrator's tuning. Verified against the built .deb: 7 files, 0 conflicts
+with anything installed, 37 dependency packages all satisfiable.
+
+**Performance tuning stays on-demand.** GameMode applies the CPU governor,
+I/O priority and screensaver inhibit only while a game runs and reverts on
+exit. The only permanent kernel change is `vm.max_map_count`, the value Valve
+ships on the Steam Deck, plus a raised inotify watch limit for Proton
+prefixes. A desktop permanently in game mode is just a desktop with worse
+power behaviour.
+
+`release.sh`'s package-count gate now derives the expected number from
+`build-packages.sh`'s own `ALL` list. It was hardcoded to 8; adding a ninth
+package would have sailed past it, and a package silently not being published
+is the failure that gate is for.
+
+**NOT VERIFIED, and cannot be here:** no game has been launched. The test VM
+renders through `swrast` with no GPU passed through, so Steam, Proton,
+GameMode's governor switching and the MangoHud overlay are unexercised. The
+packaging, dependency resolution, file-conflict safety and the readiness
+check are verified; actual gameplay needs real hardware.
+
+### Three bugs the first real run of the readiness check exposed (2026-09-16)
+
+Installed and run on a real machine, and every one of these was invisible
+until then:
+
+- **`lspci` class matching missed the actual device.** The check looked for
+  `VGA compatible|3D controller`; UTM presents its GPU as PCI class 0380,
+  "Display controller", so the tool reported "no display adapter" on a
+  machine that plainly had one. A diagnostic that cannot see the device sends
+  you looking in the wrong place.
+- **`re.search(r"virtio|VirtIO", line)` never matched "Virtio".** Neither
+  alternative is the string that appears. Case-insensitive now — the branch
+  was written specifically for the machine it then failed to recognise.
+- **Splitting a PCI line on ":" to get the device name** yields
+  `1050] (rev 01)`, because a PCI line is full of colons: slot, class code and
+  vendor:device. The name is what follows the class bracket.
+
+Also: "could not determine the renderer" blamed a missing `mesa-utils` when
+the real reason was no `DISPLAY` over SSH. `glxinfo` is present and correct;
+there is simply no display to query. It now distinguishes the two, because
+telling someone to install a package they already have is worse than saying
+nothing.
+
+**The microphone indicator in the top bar is not evidence the microphone
+works.** It appeared once solvy-voice-agent was healthy, because GNOME shows
+it whenever something holds the capture device open. `arecord` still returns
+44 bytes -- a WAV header and zero samples. Holding a device open and
+receiving audio from it are different things.
+
+## Control Center redesign (2026-09-16)
+
+One long dark column built from `ui/main.ui`, with Quick Actions below the
+fold, replaced by the Aurora layout: a dark section rail, a hero, and a grid
+of cards with a right-hand status rail.
+
+`main.ui` is **no longer loaded**. The layout is nested and property-driven in
+ways Designer expresses badly, and most sections were already being built in
+Python anyway. Every piece of logic behind it is unchanged — the same status
+readers, the same `_UpdatesWorker`, the same Solviony ID and Cloud paths —
+wired to widgets carrying the same attribute names, so 22 methods moved across
+untouched.
+
+**No stylesheet strings are built in Python.** State is a Qt property
+(`[state="good"]`) that `ui/style.qss` selects on, so appearance stays
+somewhere it can be read all at once. Qt does not restyle on a property
+change by itself; `unpolish`/`polish` is required and is done in one place.
+
+**Absent hardware is reported as absent.** There is no battery on this
+machine, so the rail says "On AC power" rather than inventing one or showing
+"Unknown" — and `display_state()` returning nothing over SSH is a fact about
+the session, not a fault.
+
+Sections without real content **launch the tool that actually configures
+them** (Network, Power, Personalization → gnome-control-center; Applications →
+the App Store). An empty page that looks implemented is a bug report waiting
+to happen.
+
+### The hero rescaled a 2 MB PNG on every repaint
+
+`Hero.paintEvent` did a `SmoothTransformation` scale of a 1024x1536 wallpaper
+every single time Qt asked it to paint. Qt repaints far more often than it
+resizes. Measured on the target machine:
+
+```
+40 repaints uncached :  3.3 ms each
+40 repaints cached   :  0.1 ms each      41x
+```
+
+Now scaled and scrimmed once per size. On a machine with no GPU, where the
+whole desktop is composited on the CPU, that class of waste is not academic.
+
+**Operational note: do not `import -window root` on a software-rendered VM.**
+Capturing the full screen through swrast, while a Qt app was rendering, left
+the VM unresponsive and it ended up rebooting. Verify a GUI by reading widget
+values under `QT_QPA_PLATFORM=offscreen`, which costs nothing and answers the
+same questions.
+
+## Firewall and end-to-end encryption (2026-09-16)
+
+### There was no packet filter at all
+
+Not ufw, not firewalld, not even `iptables` or `nftables` installed. Every
+Solvionyx machine accepted whatever reached it, while the Control Center's
+Security card said "Active" whenever the ufw **binary** existed — which is a
+different question, and was answering it wrongly on a machine where ufw was
+absent entirely.
+
+`solvionyx-security` installs ufw with deny-incoming / allow-outgoing.
+
+**The SSH rule is added BEFORE the default policy starts dropping packets,**
+and that ordering is not cosmetic: on a machine administered over SSH, the
+connection being used to enable the firewall is the one a deny-incoming
+default cuts. `_ssh_in_use()` checks `is-active` **and** `is-enabled` —
+checking only the first locks out a machine whose sshd is momentarily
+stopped and comes back after reboot into a firewall that drops it; checking
+only the second misses an sshd started by hand, which is exactly the session
+someone would be running this over. Verified returning True on the live
+machine before anything was enabled.
+
+Multicast DNS is allowed, because a firewall that silently stops printers and
+shared drives appearing reads as a broken network rather than as protection.
+
+`solvionyx-firewall --json` answers the status question **without root**, by
+reading `/etc/ufw/ufw.conf` and asking systemd — `ufw status` needs root, and
+the Control Center must stay unprivileged. The Security card now claims
+"Protected" only when the firewall is genuinely up.
+
+### The Vault: end-to-end encryption that means what it says
+
+`solviony_cloud/vault.py`. Files are encrypted **on the machine** with
+AES-256-GCM under a key derived by scrypt from a passphrase that is never
+transmitted. Solviony Cloud stores ciphertext it cannot read.
+
+Nothing is hand-rolled: AESGCM and Scrypt from `python3-cryptography`.
+Container is self-describing (`SOLVAULT1` magic as AEAD associated data,
+per-vault salt, **per-file nonce**), so files stay readable by later code.
+**The original filename is inside the encrypted body** — a server that can
+read `tax-return-2026.pdf` learns most of what the file was going to tell it,
+so uploads carry opaque `.svault` names.
+
+Proved end to end against the real service:
+
+```
+scrypt at shipped cost              : 0.110s per unlock
+name the server sees                : c9346aa5…svault
+canary present in what server stored: False
+decrypted name                      : private-notes.txt
+decrypted contents match            : True
+```
+
+18 tests, and the ones that matter are the adversarial ones — a round-trip
+test proves almost nothing about encryption. Wrong passphrase, a single
+flipped bit, truncation, a nonce swapped in from another file, and a foreign
+file are each required to FAIL rather than return plausible garbage. Also
+asserted: 200 encryptions produce 200 distinct nonces, identical plaintext
+never produces identical ciphertext, and the metadata contains no key
+material.
+
+**What the Vault does not promise, recorded so nobody assumes otherwise:**
+lose the passphrase and the data is gone — a reset would be the back door
+this removes; no server-side thumbnails, previews or search for Vault files,
+because the server cannot decrypt them; and no sharing yet, which needs key
+exchange with the recipient. That is why the Vault is a *folder* rather than
+a mode: the rest of the Drive keeps working and the user chooses what is
+worth the trade.
+
+**Full-disk encryption is NOT done.** `cryptsetup` is in no package list and
+the installer's custom shellprocess flow has no LUKS step, so data at rest on
+the device itself is still unprotected. That is a separate, larger piece of
+installer work and should not be confused with the Vault, which protects data
+in the cloud.
+
+## Full-disk encryption was configured in a file nothing reads (2026-09-16)
+
+`branding/calamares/settings.conf` carried:
+
+```yaml
+partition:
+  encryption:
+    enabled: true
+```
+
+**Calamares has no top-level `partition` key in settings.conf.** Partition
+settings come from `partition.conf`, and the real `partition.conf` at the repo
+root contained no encryption setting at all. So the config read as though
+full-disk encryption were switched on, the installer never offered it, and
+every Solvionyx machine installed so far has an unencrypted root filesystem —
+confirmed on the test install: plain ext4 on vda2, `cryptsetup` not even
+present.
+
+Now `enableLuksAutomatedPartitioning: true` in `partition.conf`, which is
+where it takes effect: the Erase-disk flow gains an "Encrypt system" checkbox
+and a passphrase field, root goes into a LUKS container, and the EFI system
+partition stays unencrypted because firmware has to read it.
+
+**An encrypted install does not boot without `cryptsetup-initramfs`,** which
+was in no package list. Those hooks are what ask for the passphrase before
+the root filesystem exists; without them the machine stops at an initramfs
+prompt that cannot unlock anything — with the user's data already encrypted
+behind a key nothing can now use. Both packages added.
+
+`build/check_luks_support.sh` fails the build when the installer offers
+encryption and the image cannot boot it. It runs in the **first second** of
+the builder, not the last, because the alternative is discovering it after a
+45-minute build and an install over somebody's disk. It matches whole lines:
+`cryptsetup` is a substring of `cryptsetup-initramfs`, so a loose grep would
+report the second as satisfying a check for the first. A/B'd both ways.
+
+**NOT VERIFIED, and it needs to be before anyone relies on it:** no encrypted
+install has been performed. The config parses, the gate holds and the packages
+are present, but an actual build → install → reboot → unlock cycle has not
+been run. Getting FDE wrong produces an unbootable machine, so that test is
+worth doing deliberately rather than assuming the config is sufficient.
+
+## The desktop extension leaked a timer per enable/disable cycle (2026-09-16)
+
+The reported symptom was "the OS keeps becoming unresponsive". It was
+gnome-shell drowning in errors from this repo's own extension. A single
+13-minute session logged **238** `Object St.Label ... has been already
+disposed` and **714** `clutter_text_set_text: assertion 'CLUTTER_IS_TEXT
+(self)' failed`.
+
+**Clutter destroys children from C, and a JS subclass's `destroy()` override
+is never called for them.** `disable()` calls `this._surface.destroy()`;
+everything inside it is disposed directly, so the cleanup written in
+`destroy()` never ran. The 1-second clock timer outlived the labels it
+updates and kept writing to disposed objects — forever, and one more leaked
+timer per enable/disable cycle, which means per extension reload, per unlock.
+
+The `try/catch` around the tick never helped: GJS logs these as **warnings,
+not JS exceptions**, so nothing was ever caught and nothing ever stopped.
+
+The `destroy` **signal** is emitted in both teardown paths and is the only
+reliable hook. Every timer in `solvionyx-desktop` (3) and
+`solvionyx-dashboard` (5) now connects it and sets a `_destroyed` flag the
+callback checks. `solvionyx-greeter` needed no change: its timer lives on a
+plain extension object, where `disable()` genuinely is called, and the
+callback self-terminates.
+
+### Testing an extension fix requires restarting gnome-shell
+
+The first verification said the fix had failed — 5 disable/enable cycles
+produced 186 fresh errors. It had not failed; **it had never run.**
+
+GNOME Shell 43 caches extension modules. `gnome-extensions disable` then
+`enable` re-runs the cached module and **does not re-read the file**. The
+give-away was in the stack traces: they pointed at lines 369/375/376, which
+in the installed file are a quote label — the clock writes are at 416/417.
+Those were the OLD file's line numbers.
+
+The timing confirmed it: booted 15:51, gnome-shell started 15:51:24,
+`solvionyx-shell .20` configured at 15:52:14 — fifty seconds after the shell
+had already loaded the extension. (The file's 15:42 mtime is the build time,
+which dpkg preserves; it is not when the file was installed.)
+
+After a real shell restart, the identical test on the identical machine:
+
+```
+old code : 186 disposed-object errors, 558 clutter assertions
+new code :   0 errors,                   0 assertions
+```
+
+**`gnome-shell --replace` is not a clean way to do this.** The replacement
+process runs outside gnome-session's management, and extensions then refuse
+to enable — `gnome-extensions enable` reports success and leaves them
+DISABLED. Nothing persistent breaks (`enabled-extensions` and the theme name
+in gsettings are untouched) and a normal log out / log in restores everything,
+but the right way to reload an extension is to log out, not to replace the
+shell under a live session.
+
+## A live-image service was enabled on installed systems (2026-09-16)
+
+`solvionyx-gdm-config.service` writes:
+
+```
+AutomaticLoginEnable=true
+AutomaticLogin=liveuser
+```
+
+There is no `liveuser` on an installed machine. Had it ever succeeded, GDM
+would have tried to auto-log-in an account that does not exist and the login
+screen would have been unusable.
+
+**It never broke a login only because it was also broken.** The unit carried
+`DefaultDependencies=no`, which drops the implicit ordering after
+`sysinit.target`, so it ran before the root filesystem was remounted
+read-write and failed on **every boot**:
+
+```
+/usr/local/bin/solvionyx-gdm-config: line 7:
+    /etc/gdm3/custom.conf: Read-only file system
+```
+
+That is also why systemd sat permanently `degraded` — the one visible symptom,
+ignored for weeks because the machine otherwise worked. **One bug cancelling
+another is not a safety mechanism**, and it took a real install to find, not
+review.
+
+Fixed in four places, because each covers machines the others do not:
+
+- **The script refuses to run without `liveuser`.** The user is the right
+  test, not the boot mode: liveuser exists only on the live image, which is
+  exactly when this should act.
+- **The unit no longer sets `DefaultDependencies=no`**; it gains
+  `After=local-fs.target`, `RequiresMountsFor=/etc` and
+  `ConditionPathExists=/home/liveuser`. It still has to precede the display
+  manager, which `Before=` already guarantees — it never needed to precede the
+  filesystem.
+- **`solvionyx-cleanup-installer` deletes the unit, its enablement symlink and
+  the script at install time**, and removes `/etc/gdm3/custom.conf` if it
+  already contains `AutomaticLogin=liveuser` — deleting the writer does
+  nothing if the line is already on disk.
+- **`solvionyx-defaults`' postinst disables it on machines already installed**,
+  guarded on `id -u liveuser` so it is never disabled on the live image, and
+  clears the failed state so `systemctl --failed` means something again.
+
+Verified by running the shipped script on a real installed system: it printed
+"no liveuser on this system; leaving GDM alone", exited 0, and left
+`/etc/gdm3/custom.conf` untouched.
+
+## Two store launchers, one letter apart (2026-09-16)
+
+A report about "the current Solviony store" turned out to be a screenshot of
+**GNOME Software**. Both of these were installed:
+
+```
+solviony-store.desktop   Name=Solviony Store        Exec=gnome-software
+solvionyx-store.desktop  Name=Solvionyx App Store   Exec=/usr/share/solvionyx/store/...
+```
+
+`solviony` and `solvionyx`. The native store had been built, packaged and
+installed for days and had almost certainly never been opened.
+
+The builder no longer installs the gnome-software alias (the file stays in
+the tree — it is the right fallback if an edition ever ships without the
+native store), and `solvionyx-defaults`' postinst removes it from machines
+that have both. The store is now a dock favourite, so it does not have to be
+found in the app grid at all.
+
+**Near-identical names for things that do different jobs are a defect, not a
+cosmetic issue.** Nothing in the build would ever have caught this.
+
+## App Store redesign (2026-09-16)
+
+Sidebar rail, hero, category tiles, featured grid and a right-hand rail of
+updates and collections.
+
+**The backend already returned everything the design needed** — 8 categories
+with colours, featured apps, 4 collections, an update count — and the old
+single-column window displayed a fraction of it. This was a presentation
+change, not a data one: `store_backend.py` is untouched and 15 methods moved
+across unchanged.
+
+`HeroBanner` caches its scaled pixbuf per size, for the reason the Control
+Center's hero had to: rescaling a ~2 MB PNG on every draw measured 3.3 ms
+versus 0.1 ms cached, and GTK redraws far more often than it resizes.
+
+`ColourChip` is drawn with cairo rather than styled, because the backend
+already supplies a colour per category and the alternative is eight style
+classes differing in one value.
+
+**"All Apps", "Top Rated" and "New & Updated" show the catalogue rather than a
+sorted subset.** The backend has no popularity or recency signal, and an
+ordering invented in the client would be a lie dressed as a feature. They are
+honest placeholders until the data exists.
+
+### One more duplicated-group trap
+
+Appending `[org.gnome.shell]` to the UX override created a **second** group of
+that name — not a syntax error, which is why it is worth avoiding: the blocks
+drift and the later one silently wins. Merged into the existing group.
+
+And the validation that "passed" first time was a false positive: the scp had
+failed, `/tmp/gs` did not exist, and `glib-compile-schemas` errored while the
+`&&` still ran the success message. Re-validated against 175 real schema
+files, `--strict`, clean.
+
+### Reparenting order deleted the card text (2026-09-16)
+
+The Labs page rendered an icon, a "Get" button, and nothing else -- no app
+name, no summary. Reported from a screenshot; confirmed by walking the
+widget tree, which contained exactly one label: `[('Get', True)]`.
+
+```js
+click.add(text)      // FAILS: text already has a parent
+self.remove(text)    // so this deletes it from the card
+```
+
+**GTK refuses to add a widget that already has a parent.** The EventBox stayed
+empty, the following `remove()` took the name and summary out of the card, and
+the failure is a console warning rather than an exception -- so nothing
+stopped. Unparent first, then reparent.
+
+Two other things the same report surfaced:
+
+- **"Get" launched a browser with no warning.** A Labs app whose download is a
+  web page is the publisher's choice, not an error -- the one published app's
+  `download_url` is `https://solvionyhub.com` -- but the user should be asked
+  before their browser opens, not told afterwards in a status line. There is
+  now a confirmation naming the host.
+- **A Labs app with no published icon showed a generic cog**, which reads as
+  "system utility". It gets the Solviony mark instead. `icon_for()` also now
+  recognises that a Labs icon is an absolute path already downloaded by
+  `labs_panel`, not an AppStream basename to hunt for in Debian's catalogue
+  directories where it will never be.
