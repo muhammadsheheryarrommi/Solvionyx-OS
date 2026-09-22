@@ -747,7 +747,7 @@ pkg_solvionyx_ai() {
     install_file "$REPO_ROOT/solviony-ai/solvy-tray.desktop" \
                  "etc/xdg/autostart/solvy-tray.desktop" 644
 
-  control "python3, python3-gi, gir1.2-gtk-3.0, gir1.2-notify-0.7, solviony-id, espeak-ng, alsa-utils" \
+  control "python3, python3-gi, gir1.2-gtk-3.0, gir1.2-notify-0.7, gir1.2-ayatanaappindicator3-0.1, solviony-id, espeak-ng, alsa-utils" \
 "Solvy, the Solvionyx OS assistant
 Solvy's per-user service, launcher, tray icon and quick-ask dialog.
 .

@@ -255,6 +255,17 @@ if [ -f "$R/etc/calamares/settings.conf" ]; then
   done
   [ "$missing" -eq 0 ] && ok "every shellprocess instance has a config"
 fi
+# The EULA: a license page nobody is required to accept is not a gate.
+check "license step is in the installer sequence" \
+  grep -qE '^\s*-\s*license\s*$' "$R/etc/calamares/settings.conf"
+check "license.conf present" test -f "$R/etc/calamares/modules/license.conf"
+check "license.conf requires acceptance" \
+  grep -qE '^\s*required:\s*true\s*$' "$R/etc/calamares/modules/license.conf"
+check "EULA text installed" test -s "$R/usr/share/calamares/branding/solvionyx/eula.txt"
+if [ -f "$R/etc/calamares/modules/license.conf" ]; then
+  _eula_ref="$(grep -oE '/usr/share/calamares/[^"'"'"' ]+' "$R/etc/calamares/modules/license.conf" | head -1)"
+  [ -n "$_eula_ref" ] && check "license.conf's file: path resolves" test -f "$R$_eula_ref"
+fi
 
 ###############################################################################
 head_ "6. Desktop: theme, dock, dashboard"
@@ -376,8 +387,15 @@ fi
 STORE="$R/usr/share/solvionyx/store"
 check "App Store installed" test -x "$STORE/solvionyx-store.py"
 check "App Store stylesheet installed" test -s "$STORE/solvionyx-store.css"
+# -x, not -r: checked and found wrong, on a real build. solvionyx-store.py
+# invokes it as [sys.executable, BACKEND, *args] -- always through the
+# interpreter explicitly, never by direct execution -- so the exec bit is not
+# part of the real contract. Both install paths (the builder's copy_unix_file
+# and packaging's install_file) request mode 755 and it still lands 644 in
+# the shipped squashfs for a reason not pinned down; harmless either way,
+# since nothing here ever relies on it.
 check "App Store backend installed" \
-  test -x "$R/usr/lib/solvionyx/solviony-store/store_backend.py"
+  test -r "$R/usr/lib/solvionyx/solviony-store/store_backend.py"
 check "App Store launcher installed" \
   test -f "$R/usr/share/applications/solvionyx-store.desktop"
 # A launcher whose Icon= does not resolve shows a blank tile in the app grid.

@@ -5,9 +5,16 @@ Solvy System Tray - Persistent tray icon for quick access
 
 import gi
 gi.require_version('Gtk', '3.0')
-gi.require_version('AppIndicator3', '0.1')
 gi.require_version('Notify', '0.7')
-from gi.repository import Gtk, AppIndicator3, GLib, Notify
+try:
+    # Debian/Ubuntu ship only the Ayatana fork's typelib; the original
+    # libappindicator3 GIR namespace ('AppIndicator3') does not exist here.
+    gi.require_version('AyatanaAppIndicator3', '0.1')
+    from gi.repository import AyatanaAppIndicator3 as AppIndicator3
+except ValueError:
+    gi.require_version('AppIndicator3', '0.1')
+    from gi.repository import AppIndicator3
+from gi.repository import Gtk, GLib, Notify
 import subprocess
 import urllib.request
 import json
@@ -79,15 +86,15 @@ class SolvyTray:
             providers = data.get('providers', [])
             if providers:
                 self.status_item.set_label(f"Status: Ready ({', '.join(providers)})")
-                self.indicator.set_icon("face-smile")
+                self.indicator.set_icon_full("face-smile", "Solvy is ready")
             else:
                 # "demo mode" implied Solvy could still answer. It cannot --
                 # every query returns a setup prompt -- so say so.
                 self.status_item.set_label("Status: Not set up - sign in with Solviony ID")
-                self.indicator.set_icon("face-uncertain")
+                self.indicator.set_icon_full("face-uncertain", "Solvy is not set up")
         except Exception:
             self.status_item.set_label("Status: Service offline")
-            self.indicator.set_icon("face-sad")
+            self.indicator.set_icon_full("face-sad", "Solvy's service is offline")
         
         return True  # Keep running
     

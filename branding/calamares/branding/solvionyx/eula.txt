@@ -1,0 +1,59 @@
+SOLVIONYX OS - END USER LICENSE AGREEMENT
+
+Please read this agreement carefully before installing Solvionyx OS. By
+selecting "I accept the terms of this license agreement" and continuing,
+you agree to be bound by its terms.
+
+1. WHAT YOU ARE INSTALLING
+
+Solvionyx OS is a Debian-based operating system distributed by Solviony
+Inc. It is composed of:
+
+  - Debian GNU/Linux and the broader free-software ecosystem it ships
+    (the kernel, GNOME/KDE/XFCE, and everything installed alongside them),
+    each under its own upstream license. Debian's own license terms are
+    available on the installed system at /usr/share/doc/*/copyright.
+  - Solvionyx-specific components (branding, the Solvy assistant, the
+    Solvionyx App Store, Solvionyx Files, Control Center, and related
+    tools), copyright Solviony Inc. and licensed under the GNU General
+    Public License version 3, available on the installed system at
+    /usr/share/doc/solvionyx*/copyright and at solviony.com/os/license.
+
+Nothing in this agreement restricts the rights already granted to you
+under those free-software licenses.
+
+2. NO WARRANTY
+
+Solvionyx OS is provided "as is," without warranty of any kind, express
+or implied, including but not limited to warranties of merchantability,
+fitness for a particular purpose, and non-infringement. Solviony Inc. and
+its contributors are not liable for any claim, damages, or other
+liability arising from its use, to the extent permitted by applicable
+law.
+
+3. OPTIONAL ONLINE SERVICES
+
+Solvionyx OS includes optional integrations with online services operated
+by Solviony Inc.: Solviony ID (sign-in), Solviony Cloud (storage and
+sync), Solvy (the AI assistant), and Solviony Labs (the app store's paid
+listings). These services are optional -- the system installs and runs
+fully without ever signing in.
+
+If you choose to sign in or otherwise use these services, that use is
+governed by Solviony's Terms of Service and Privacy Policy, available at
+solviony.com, and may involve sending data (such as your queries to Solvy,
+or files you choose to sync) to Solviony's servers. Declining to sign in
+means these features simply remain unconfigured; nothing is sent on your
+behalf without that sign-in.
+
+4. TRADEMARKS
+
+"Solvionyx," "Solviony," and associated logos are trademarks of Solviony
+Inc. This license does not grant you rights to use them except as
+necessary to identify that this system is built on Solvionyx OS.
+
+5. ACCEPTANCE
+
+Installing Solvionyx OS requires accepting this agreement. If you do not
+agree to these terms, close the installer now; nothing will be written to
+your disk.

@@ -1,14 +1,30 @@
 """Persistent update history, per Milestone 5: "a simple SQLite db under
 /var/lib/solvionyx/ is fine. Show what was updated, when, and from/to
 versions."
+
+/var/lib/solvionyx/ turned out to be the wrong call: it's root-owned, and
+both call sites (the --user update-agent timer and Control Center) always
+run as the logged-in user with no path override -- so every write failed
+with PermissionError, every hour, on every real install. Nothing needed
+cross-user visibility in the first place, so this follows the same per-user
+pattern the rest of this codebase already uses for local state (Solvy's
+socket, the keyring, cached cloud tokens): $XDG_STATE_HOME, or
+~/.local/state when unset, per the XDG Base Directory spec.
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
 from pathlib import Path
 
-DEFAULT_DB_PATH = "/var/lib/solvionyx/update-history.db"
+
+def _default_db_path() -> str:
+    state_home = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return str(Path(state_home) / "solvionyx" / "update-history.db")
+
+
+DEFAULT_DB_PATH = _default_db_path()
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS update_history (

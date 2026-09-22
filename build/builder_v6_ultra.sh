@@ -325,8 +325,24 @@ mkdir -p \
   "$CHROOT_DIR" \
   "$LIVE_DIR" \
   "$ISO_DIR/EFI/BOOT" \
+  "$ISO_DIR/.disk" \
   "$SIGNED_DIR" \
   "$UKI_DIR"
+
+# grubx64.efi's own embedded early-boot config (baked in by grub-mkstandalone,
+# not anything in EFI/BOOT/grub.cfg below) searches every device for
+# /.disk/info and /.disk/mini-info to find its own root before it will load
+# the real grub.cfg -- a live-build/debian-cd convention this from-scratch
+# builder never produced. Without it grub can't set $root at all and drops
+# straight to a rescue prompt, with no menu and no way forward -- confirmed
+# by booting this exact ISO under qemu+OVMF with a serial console: "Welcome
+# to GRUB!", "error: no such device: /.disk/info.", "error: no such device:
+# /.disk/mini-info.", then nothing -- parked, forever, on a real install
+# attempt and on this repo's own boot-tested history alike. Content is not
+# parsed; grub's search only checks that a file exists at the path.
+echo "Solvionyx OS Aurora - Live/Install $DATE - $EDITION_LABEL amd64" \
+  > "$ISO_DIR/.disk/info"
+cp "$ISO_DIR/.disk/info" "$ISO_DIR/.disk/mini-info"
 
 ###############################################################################
 # BOOTSTRAP (Debian)
@@ -1719,6 +1735,93 @@ EOF
 fi
 
 ###############################################################################
+# GAMING EDITION (Milestone 6) -- gated behind GAMING=1, base ISO unaffected
+###############################################################################
+if [ "$GAMING" = "1" ]; then
+  log "Gaming Edition: enabling i386 and installing gaming packages"
+
+  # Steam requires i386. The Wine section above already enables it for every
+  # edition, so this is now just a safety net for a build that somehow skipped
+  # that -- adding an architecture twice is harmless.
+  if ! sudo chroot "$CHROOT_DIR" dpkg --print-foreign-architectures | grep -q i386; then
+    sudo chroot "$CHROOT_DIR" dpkg --add-architecture i386
+    sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get update" \
+      || fail "apt-get update failed after enabling i386"
+  fi
+
+  # main contrib non-free non-free-firmware are already all enabled in
+  # sources.list (set earlier in this script) -- steam-installer (contrib)
+  # needs no sources.list change, confirmed before writing this block.
+  # ONE DEFINITION OF "GAMING EDITION", NOT TWO.
+  #
+  # This used to list the gaming packages inline, which meant the ISO and
+  # `apt install solvionyx-gaming` could drift apart silently -- and, worse,
+  # that an already-installed machine could never become a gaming machine at
+  # all, because the entire milestone lived inside this if-block. The package
+  # now carries the dependency list, the sysctl, the GameMode and MangoHud
+  # defaults and the readiness check; this just installs it.
+  #
+  # The .deb is installed later by the package-managed block near the end of
+  # this script, along with every other solvionyx-* package. What is needed
+  # HERE is only what apt must fetch from Debian, so that the offline-built
+  # image is complete.
+  sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    steam-installer \
+    obs-studio \
+    gamemode \
+    mangohud \
+    vulkan-tools \
+    mesa-va-drivers mesa-vdpau-drivers mesa-utils \
+    protontricks \
+    lutris \
+    goverlay \
+    mesa-vulkan-drivers:i386 libgl1-mesa-dri:i386 \
+    2>&1" || fail "Gaming Edition package install failed"
+
+  # NVIDIA: deliberately NOT baked into the image. nvidia-kernel-dkms
+  # compiles kernel modules against the *running* kernel at install time --
+  # that doesn't work cleanly inside an offline chroot build for a live
+  # ISO (there is no "running kernel" until the ISO actually boots).
+  # Discussed with the user; documented as a one-time post-boot step
+  # instead of fighting DKMS-in-chroot-build. AMD/Intel already work via
+  # the Mesa packages above (mesa-vulkan-drivers, already in the base
+  # package list) plus their :i386 counterparts just installed.
+  # Copied from the repo file, not written inline: an inline duplicate here
+  # drifted from gaming/README (the same file solvionyx-gaming.deb installs
+  # to this exact path) and the mismatch was only caught by the parity gate
+  # below at build time, on a real build. One source of truth, per the same
+  # reasoning as the package itself (see the "ONE DEFINITION OF GAMING
+  # EDITION" comment above).
+  sudo install -d "$CHROOT_DIR/usr/share/doc/solvionyx-gaming"
+  sudo install -m 644 "$REPO_ROOT/gaming/README" \
+    "$CHROOT_DIR/usr/share/doc/solvionyx-gaming/README"
+  log "✓ Gaming Edition README installed at /usr/share/doc/solvionyx-gaming/README"
+
+  # The sysctl tweaks (vm.max_map_count, fs.inotify.max_user_watches) ship in
+  # gaming/99-solvionyx-gaming.conf, installed by solvionyx-gaming.deb via the
+  # package-managed block below -- not written inline here. An earlier inline
+  # copy at etc/sysctl.d/80-solvionyx-gaming.conf duplicated only the first
+  # value, under a different filename that the parity gate never sees because
+  # dpkg only compares paths it actually owns. Same class of drift as the
+  # README fix above; fixed the same way, by deleting the duplicate rather
+  # than hand-syncing text that will just drift again.
+
+  log "✓ Gaming Edition packages installed: steam-installer, obs-studio, gamemode, mangohud, i386 Mesa"
+fi
+
+# MUST STAY ABOVE "MAKE THE IMAGE PACKAGE-MANAGED", BELOW.
+#
+# This block used to sit near the end of the script, after that one. It looked
+# harmless -- both are self-contained, neither reads the other's output -- but
+# solvionyx-gaming.deb's control file HARD-DEPENDS on steam-installer,
+# obs-studio, gamemode, mangohud, vulkan-tools, protontricks, lutris and
+# goverlay, and dpkg -i does not resolve Depends from apt. With this block
+# after the .deb install, apt had never heard of any of those packages (i386
+# not yet added, nothing fetched), so `apt-get --fix-broken install`'s only
+# available fix was to REMOVE solvionyx-gaming -- silently, on every single
+# GAMING=1 build, confirmed by an actual build run. Fetch the dependencies
+# with apt FIRST, then let dpkg configure the package that needs them.
+###############################################################################
 # MAKE THE IMAGE PACKAGE-MANAGED
 ###############################################################################
 # WHY THIS BLOCK EXISTS
@@ -1914,7 +2017,7 @@ python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())"   /usr/share/so
 # It must never be able to destroy data or reach for root. Quoted argv
 # entries, not bare words -- grepping for the word alone flags the file's own
 # comments, which is how a check ends up failing on correct code.
-if grep -qE "["']sudo["']|["']pkexec["']" /usr/share/solvionyx/files/solvionyx-files.py; then
+if grep -qE "[\"']sudo[\"']|[\"']pkexec[\"']" /usr/share/solvionyx/files/solvionyx-files.py; then
   echo "[BUILD] FATAL: Files invokes sudo/pkexec"; exit 1
 fi
 if grep -qE "\.delete\(" /usr/share/solvionyx/files/solvionyx-files.py; then
@@ -2372,118 +2475,12 @@ EOF
 
 log "✓ Windows application support installed"
 
-###############################################################################
-# GAMING EDITION (Milestone 6) -- gated behind GAMING=1, base ISO unaffected
-###############################################################################
-if [ "$GAMING" = "1" ]; then
-  log "Gaming Edition: enabling i386 and installing gaming packages"
-
-  # Steam requires i386. The Wine section above already enables it for every
-  # edition, so this is now just a safety net for a build that somehow skipped
-  # that -- adding an architecture twice is harmless.
-  if ! sudo chroot "$CHROOT_DIR" dpkg --print-foreign-architectures | grep -q i386; then
-    sudo chroot "$CHROOT_DIR" dpkg --add-architecture i386
-    sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get update" \
-      || fail "apt-get update failed after enabling i386"
-  fi
-
-  # main contrib non-free non-free-firmware are already all enabled in
-  # sources.list (set earlier in this script) -- steam-installer (contrib)
-  # needs no sources.list change, confirmed before writing this block.
-  # ONE DEFINITION OF "GAMING EDITION", NOT TWO.
-  #
-  # This used to list the gaming packages inline, which meant the ISO and
-  # `apt install solvionyx-gaming` could drift apart silently -- and, worse,
-  # that an already-installed machine could never become a gaming machine at
-  # all, because the entire milestone lived inside this if-block. The package
-  # now carries the dependency list, the sysctl, the GameMode and MangoHud
-  # defaults and the readiness check; this just installs it.
-  #
-  # The .deb is installed later by the package-managed block near the end of
-  # this script, along with every other solvionyx-* package. What is needed
-  # HERE is only what apt must fetch from Debian, so that the offline-built
-  # image is complete.
-  sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    steam-installer \
-    obs-studio \
-    gamemode \
-    mangohud \
-    vulkan-tools \
-    mesa-va-drivers mesa-vdpau-drivers mesa-utils \
-    protontricks \
-    lutris \
-    goverlay \
-    mesa-vulkan-drivers:i386 libgl1-mesa-dri:i386 \
-    2>&1" || fail "Gaming Edition package install failed"
-
-  # NVIDIA: deliberately NOT baked into the image. nvidia-kernel-dkms
-  # compiles kernel modules against the *running* kernel at install time --
-  # that doesn't work cleanly inside an offline chroot build for a live
-  # ISO (there is no "running kernel" until the ISO actually boots).
-  # Discussed with the user; documented as a one-time post-boot step
-  # instead of fighting DKMS-in-chroot-build. AMD/Intel already work via
-  # the Mesa packages above (mesa-vulkan-drivers, already in the base
-  # package list) plus their :i386 counterparts just installed.
-  sudo install -d "$CHROOT_DIR/usr/share/doc/solvionyx-gaming"
-  sudo tee "$CHROOT_DIR/usr/share/doc/solvionyx-gaming/README" >/dev/null <<'EOF'
-Solvionyx OS Gaming Edition
-===========================
-
-Steam Play (Proton)
---------------------
-Proton ships through Steam itself, not as a separate OS package. To play
-Windows-only titles: open Steam -> Settings -> Compatibility -> enable
-"Enable Steam Play for all other titles", pick a Proton version, done.
-
-NVIDIA graphics
----------------
-This image ships Mesa only (works out of the box for AMD/Intel). NVIDIA's
-driver is proprietary and its kernel modules (DKMS) must be built against
-the kernel actually running on your machine -- that can't be done reliably
-inside this ISO's offline build, only after you've booted into a real,
-running system. One-time step after first boot on NVIDIA hardware:
-
-    sudo apt install nvidia-driver
-    sudo reboot
-
-Performance tools
-------------------
-- gamemode: launch a game via `gamemoderun %command%` (Steam: right-click a
-  game -> Properties -> Launch Options) to get gamemode's dynamic CPU
-  governor / I/O priority / GPU performance-level tuning, automatically
-  reverted when the game exits. No permanent system-wide tweaks are made --
-  gamemode only acts while a game is actually running, which is why this
-  image ships gamemode itself rather than a static sysctl file.
-- MangoHud: in-game FPS/frametime/temperature overlay. Enable per-game via
-  `mangohud %command%` in Steam's launch options, or system-wide by setting
-  MANGOHUD=1 in your environment.
-EOF
-  log "✓ Gaming Edition README installed at /usr/share/doc/solvionyx-gaming/README"
-
-  # The one static kernel tweak in this image, and it is cited, not copied
-  # from a forum: vm.max_map_count=2147483642 is the exact value Valve
-  # ships by default on SteamOS/Steam Deck, needed by some memory-mapping-
-  # heavy game engines (id Tech titles, some Unreal Engine games) to avoid
-  # crashing. No other sysctl values are added -- "anything you cannot
-  # justify, leave out" per the brief.
-  sudo install -d "$CHROOT_DIR/etc/sysctl.d"
-  sudo tee "$CHROOT_DIR/etc/sysctl.d/80-solvionyx-gaming.conf" >/dev/null <<'EOF'
-# Matches SteamOS/Steam Deck's own default -- required by some memory-
-# mapping-heavy game engines (id Tech, some Unreal Engine titles) to avoid
-# crashing. Not a general-purpose tweak; this is the one value with a real,
-# citable justification.
-vm.max_map_count=2147483642
-EOF
-  log "✓ Gaming Edition sysctl tweak installed (vm.max_map_count, matches SteamOS default)"
-
-  log "✓ Gaming Edition packages installed: steam-installer, obs-studio, gamemode, mangohud, i386 Mesa"
-fi
 
 # ===== PHASE 3 START — AI ASSISTANT & BACKGROUND SERVICE =====
 log "Installing Solvionyx AI Assistant (Solvy)"
 
 # Install Python dependencies (including notifications and app indicator)
-sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7 gir1.2-appindicator3-0.1 gir1.2-packagekitglib-1.0 libnotify-bin 2>&1 || true"
+sudo chroot "$CHROOT_DIR" /bin/bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7 gir1.2-ayatanaappindicator3-0.1 gir1.2-packagekitglib-1.0 libnotify-bin 2>&1 || true"
 
 # Create AI service directory
 sudo install -d "$CHROOT_DIR/opt/solvionyx-ai"
