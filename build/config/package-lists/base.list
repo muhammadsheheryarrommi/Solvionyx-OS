@@ -1,3 +1,23 @@
+# NOT READ BY THE BUILD. build/builder_v6_ultra.sh never references this file
+# or this directory anywhere -- confirmed by grepping the builder for
+# "package-lists", "base.list", and every package name below; none appear.
+# The real package list is the inline `apt-get install` block in
+# builder_v6_ultra.sh (search "INSTALLING PACKAGES"), plus $DESKTOP_PKGS_STR
+# for the per-edition meta-packages.
+#
+# Found the hard way: adding openssh-server here changed nothing in a real
+# build -- confirmed by grepping the build log, which showed openssh-client
+# (pulled in transitively by something else) but no fetch or install of
+# openssh-server at all. The actual fix landed in the inline list instead.
+#
+# Keeping this file as documentation of intent for now rather than deleting
+# it or silently wiring it in -- either would be a larger change than this
+# fix called for. Whoever picks up "wire these into the build for real" should
+# diff this file against the inline list first: they have already drifted
+# (network-manager-gnome and wpasupplicant here are not in the inline list
+# either, and packagekit/gdebi-core/flatpak/etc. in the inline list are not
+# here).
+
 coreutils
 
 # =========================

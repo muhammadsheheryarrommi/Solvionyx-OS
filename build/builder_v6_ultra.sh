@@ -570,6 +570,7 @@ while [ \$ATTEMPT -lt \$RETRIES ]; do
     packagekit gdebi-core flatpak gnome-software-plugin-flatpak \
     python3-secretstorage qrencode \
     zenity \
+    openssh-server \
     python3-venv python3-pip python3-pyaudio alsa-utils \
     mesa-vulkan-drivers mesa-utils \
     firmware-linux firmware-linux-nonfree firmware-iwlwifi \
