@@ -344,6 +344,30 @@ echo "Solvionyx OS Aurora - Live/Install $DATE - $EDITION_LABEL amd64" \
   > "$ISO_DIR/.disk/info"
 cp "$ISO_DIR/.disk/info" "$ISO_DIR/.disk/mini-info"
 
+# README.diskdefines: the standard debian-cd file that VMware (and other
+# tools -- GParted, some installers) parse to auto-detect the guest OS from
+# an ISO, rather than guessing from the boot catalog. Its absence is why
+# VMware Workstation reports "Could not detect which operating system is in
+# this disc image" on this ISO -- confirmed absent, and this is exactly the
+# file real Debian/Ubuntu media ship for this purpose. DISKNAME names both
+# Solvionyx and its real Debian base, since VMware's own detection matches
+# known-distro substrings and "Solvionyx" alone is not one of them; this
+# gives it the best real chance of falling back to recognizing Debian rather
+# than nothing. This is identification metadata only, parsed after a tool
+# already knows how to read the disc -- it has no effect on whether the ISO
+# actually boots, which is what /.disk/info above is for.
+cat > "$ISO_DIR/README.diskdefines" <<EOF
+#define DISKNAME  Solvionyx OS Aurora (Debian GNU/Linux 12 "Bookworm") - $EDITION_LABEL amd64 LIVE $DATE
+#define TYPE  binary
+#define TYPEbinary  1
+#define ARCH  amd64
+#define ARCHamd64  1
+#define DISKNUM  1
+#define DISKNUM1  1
+#define TOTALNUM  0
+#define TOTALNUM0  1
+EOF
+
 ###############################################################################
 # BOOTSTRAP (Debian)
 ###############################################################################

@@ -713,6 +713,18 @@ else
 fi
 
 ###############################################################################
+head_ "9. Disc identification (grub boot + third-party tool auto-detect)"
+###############################################################################
+check ".disk/info present (grub's own early boot needs this)" test -s "$MNT_ISO/.disk/info"
+check ".disk/mini-info present" test -s "$MNT_ISO/.disk/mini-info"
+check "README.diskdefines present (VMware/GParted OS auto-detect)" \
+  test -s "$MNT_ISO/README.diskdefines"
+if [ -f "$MNT_ISO/README.diskdefines" ]; then
+  check "README.diskdefines names a real, recognizable base distro" \
+    grep -q "Debian GNU/Linux" "$MNT_ISO/README.diskdefines"
+fi
+
+###############################################################################
 printf '\n\033[1m%d passed, %d failed\033[0m\n' "$PASS" "$FAIL"
 ###############################################################################
 exit "$FAIL"
