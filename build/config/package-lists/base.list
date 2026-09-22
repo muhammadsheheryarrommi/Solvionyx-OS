@@ -24,6 +24,12 @@ network-manager
 network-manager-gnome
 wpasupplicant
 openssh-client
+# The client shipped, the server never did -- a real install had no way to
+# be SSH'd into at all, confirmed on a fresh install ("Unit ssh.service could
+# not be found"). solvionyx-security's firewall postinst already special-
+# cases SSH before the deny-incoming default applies, which only makes sense
+# if sshd is expected to exist -- this was an oversight, not a decision.
+openssh-server
 
 # Filesystems
 dosfstools
